@@ -1,0 +1,34 @@
+/*
+ * The only global rules in the app, and the list is short on purpose.
+ *
+ * `campaign.body` is authored HTML this app does not control, rendered into the
+ * page with `v-html`. A global `h2 { margin: 0 }` or `ul { padding: 0 }` would
+ * silently restyle somebody's article; a global `figure`, `blockquote` or `img`
+ * rule would do worse. So nothing here selects a content element. What is left
+ * is box sizing, the document background, and the two inherited properties the
+ * body *should* pick up — the face and the text colour.
+ *
+ * Everything else lives inside a component, scoped, under a `cd-`-prefixed
+ * class. The rich body's own typography is set in RichBody.vue, where every
+ * selector is nested under `.cd-rich-body`.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--cd-white);
+  color: var(--cd-text);
+  font-family: var(--cd-font);
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,51 @@
+/*
+ * Simona, JGive's own webfont, served from this app rather than from theirs.
+ *
+ * D-10 keeps every asset the application's own chrome depends on local; the
+ * stated exception there is the three images inside the authored campaign
+ * bodies, and a font is not one of those. The five `.woff` files live in
+ * `app/frontend/fonts/` and Vite fingerprints them like any other asset.
+ *
+ * There is no 700 face. `font-weight: 700` resolves to the 800 Bold below by
+ * CSS font matching, which is why D-11's tokens say 700 and the files say Bold.
+ */
+
+@font-face {
+  font-family: Simona;
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url("../fonts/JgiveSimona-Thin.woff") format("woff");
+}
+
+@font-face {
+  font-family: Simona;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/JgiveSimona-Regular.woff") format("woff");
+}
+
+@font-face {
+  font-family: Simona;
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/JgiveSimona-Medium.woff") format("woff");
+}
+
+@font-face {
+  font-family: Simona;
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("../fonts/JgiveSimona-Bold.woff") format("woff");
+}
+
+@font-face {
+  font-family: Simona;
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url("../fonts/JgiveSimona-Black.woff") format("woff");
+}

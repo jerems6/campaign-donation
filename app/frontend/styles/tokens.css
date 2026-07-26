@@ -1,0 +1,62 @@
+/*
+ * D-11's design tokens, as custom properties.
+ *
+ * Every name is prefixed `--cd-`. That is not decoration: this page renders
+ * `campaign.body`, which is Action Text's sanitised output of authored HTML that
+ * still carries JGive's own CSS-module class names
+ * (`MenuItemAbout-module__header___wpi2I` and friends) and MUI's `mui-*`
+ * utilities. The body is treated as hostile markup — nothing this app defines
+ * may share a name with something in it, and nothing this app defines may reach
+ * into it except through an explicitly scoped selector.
+ *
+ * The greens and the magenta come from the reference site's MUI theme, where
+ * they are `success.main`, `success.light` and `secondary.main`; the grey ramp
+ * is that theme's `grey` scale, read out of its bundle rather than sampled
+ * (D-11a).
+ */
+
+:root {
+  /* Simona is JGive's own face and has no 700 weight — a 700 request resolves
+     to the 800 Bold by CSS font matching, which is why the tokens below read
+     700 while the files say Bold (D-11a). */
+  --cd-font: Simona, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  --cd-magenta: #c300f4;
+  --cd-magenta-dark: #ae00d9;
+  --cd-magenta-light: #d426ff;
+  --cd-magenta-bg: #fae8ff;
+
+  --cd-green-dark: #008043;
+  --cd-green-mid: #14ae5c;
+  --cd-green-bg: #e8f6ef;
+
+  --cd-black: #191919;
+  --cd-white: #ffffff;
+  --cd-text: rgba(0, 0, 0, 0.87);
+
+  --cd-grey-100: #f5f5f5;
+  --cd-grey-300: #e0e0e0;
+  --cd-grey-400: #c4c4c4;
+  --cd-grey-500: #b1b1b1;
+  --cd-grey-600: #858585;
+  --cd-grey-700: #666666;
+  --cd-grey-800: #505050;
+  --cd-grey-900: #262626;
+
+  --cd-shadow: #00000029;
+  --cd-menu-shadow:
+    0 3px 14px 2px rgba(13, 28, 86, 0.12),
+    0 8px 10px 1px rgba(13, 28, 86, 0.14),
+    0 5px 5px -3px rgba(13, 28, 86, 0.2);
+
+  --cd-radius-pill: 24px;
+  --cd-radius-tier: 5px;
+
+  --cd-page-width: 1024px;
+  --cd-tabs-width: 800px;
+
+  /* The campaign's own colour (D-11). Overridden per campaign on the page root
+     from `campaign.accentColor`; the brand magenta is only the fallback for a
+     campaign that somehow has none. */
+  --cd-accent: var(--cd-magenta);
+}

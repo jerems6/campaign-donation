@@ -1,5 +1,10 @@
 import { createInertiaApp } from '@inertiajs/vue3'
 
+// The app's only global stylesheet: the @font-face rules, D-11's tokens, and a
+// handful of document-level defaults. Everything visual beyond that is scoped
+// inside a component (see styles/base.css for why that matters here).
+import '../styles/index.css'
+
 createInertiaApp({
   pages: "../pages",
 

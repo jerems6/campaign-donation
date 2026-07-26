@@ -81,8 +81,21 @@ export type DonationFeed = {
 export type CampaignPageProps = {
   locale: string
   currency: string
+  /**
+   * What the nav's combined `EN | ILS` control may offer: the locale and
+   * currency segments the router accepts (D-13). Codes only — the language
+   * names and currency symbols the chips print are presentation and live in
+   * the client.
+   */
+  availableLocales: string[]
+  availableCurrencies: string[]
   campaign: CampaignContent
   progress: Progress
   amountTiers: AmountTier[]
+  /**
+   * An Inertia merge prop appending at `items`, matched on `id`: a "Show more"
+   * partial reload concatenates the next page onto the cards already rendered
+   * and replaces a row it has seen before rather than duplicating it (D-13).
+   */
   donations: DonationFeed
 }
