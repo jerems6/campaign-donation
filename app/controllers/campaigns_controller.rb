@@ -23,7 +23,8 @@ class CampaignsController < InertiaController
       currency: current_currency,
       page: requested_page,
       per_page: DONATIONS_PER_PAGE,
-      exchange_rates: exchange_rates
+      exchange_rates: exchange_rates,
+      donation_step: params[:step]
     ).to_h
   end
 

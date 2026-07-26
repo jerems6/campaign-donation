@@ -42,6 +42,12 @@ RSpec.describe "Campaign page" do
       # Always present — config.always_include_errors_hash in
       # config/initializers/inertia_rails.rb.
       errors: {},
+      # Shared across every Inertia response (InertiaController), and empty on
+      # every request but the one after a successful donate — that redirect
+      # lands on a page the new donation is deliberately not on yet (D-03,
+      # D-08). It is filtered out of a partial reload along with everything
+      # else, which the "Show more" example below still asserts.
+      flash: {},
       locale: "en",
       currency: "ILS",
       # The vocabulary the nav's combined EN | ILS control offers (D-13). Codes
@@ -51,6 +57,10 @@ RSpec.describe "Campaign page" do
       # deliberate edit to the contract and not a silent one.
       availableLocales: %w[en he],
       availableCurrencies: %w[ILS USD CAD GBP],
+      # Which step of the donation modal is open (D-06). nil on the campaign
+      # URL itself; "amount" or "details" on /donate/:step, which renders this
+      # same component with the modal over it.
+      donationStep: nil,
       campaign: {
         slug: "orange-garden",
         accentColor: "#F5811F",
@@ -136,8 +146,8 @@ RSpec.describe "Campaign page" do
       get "/en/ils/campaigns/orange-garden"
 
       expect(inertia.props.keys).to match_array(
-        %w[errors locale currency availableLocales availableCurrencies
-           campaign progress amountTiers donations]
+        %w[errors flash locale currency availableLocales availableCurrencies
+           donationStep campaign progress amountTiers donations]
       )
     end
   end

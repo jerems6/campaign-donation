@@ -80,8 +80,11 @@ Rails.application.configure do
     protocol: "https"
   }
 
-  # Enable locale fallbacks for I18n (makes lookups for any locale fall back to
-  # the I18n.default_locale when a translation cannot be found).
+  # Enable locale fallbacks for I18n. Redundant since Phase 6 — config/
+  # application.rb turns them on for every environment, because the donation
+  # form's validation messages need them in development and test too — and kept
+  # here because this is a generated default and removing it would read as a
+  # deliberate opt-out.
   config.i18n.fallbacks = true
 
   # Do not dump schema after migrations.

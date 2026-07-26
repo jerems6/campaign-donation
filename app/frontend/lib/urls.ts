@@ -15,3 +15,21 @@
 export function campaignPath(locale: string, currency: string, slug: string): string {
   return `/${locale}/${currency.toLowerCase()}/campaigns/${slug}`
 }
+
+/**
+ * A step of the donation modal (D-06). The modal is routed, so each step is a
+ * place: the back button steps back and a reload reopens it where it was.
+ */
+export function donatePath(
+  locale: string,
+  currency: string,
+  slug: string,
+  step: 'amount' | 'details',
+): string {
+  return `${campaignPath(locale, currency, slug)}/donate/${step}`
+}
+
+/** Where step 2 posts. */
+export function donationsPath(locale: string, currency: string, slug: string): string {
+  return `${campaignPath(locale, currency, slug)}/donations`
+}

@@ -24,6 +24,24 @@ Rails.application.routes.draw do
   # redirected rather than served.
   scope ":locale/:currency", constraints: { locale: /(?:en|he)/, currency: /(?:ils|usd|cad|gbp)/ } do
     get "campaigns/:slug", to: "campaigns#show", as: :campaign
+
+    # The two-step donation modal (D-06). It is *routed* rather than held in
+    # client state, which is what the reference does and what makes each step a
+    # place: the back button steps back, a reload reopens the modal where it
+    # was, and a validation failure has a URL to redirect to.
+    #
+    # Both steps render the campaign page itself — the same component, with the
+    # step echoed back as a prop. The modal is an overlay on that page, not a
+    # page of its own, so giving it its own Inertia component would mean
+    # rebuilding the campaign behind it on every step change. Instead the client
+    # visits these URLs asking for `donationStep` alone, which is a partial
+    # reload of one plain string.
+    get "campaigns/:slug/donate/:step", to: "campaigns#show", as: :campaign_donate,
+        constraints: { step: /(?:amount|details)/ }
+
+    # Submitting step 2. Creates the pending donation — or the plan and all its
+    # installments — and hands it to the worker (D-03, D-08).
+    post "campaigns/:slug/donations", to: "donations#create", as: :campaign_donations
   end
 
   # Anything that names a campaign without a usable locale/currency pair — a

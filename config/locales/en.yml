@@ -58,6 +58,56 @@ en:
       message_heading: "A message from %{donor}:"
       closing: "Thank you for being part of this campaign."
 
+  # The donation form (D-06). Two groups, and the split matters:
+  #
+  # `fields` are the labels DonationSubmission prefixes a model's own validation
+  # message with, keyed by the name the *form* renders — jgive's field names, not
+  # the column names. `errors` are the messages this app writes itself, for the
+  # checks no model performs: the amount is parsed before any record exists
+  # (AmountInput), and a months or privacy value outside its set would raise on
+  # assignment rather than invalidate.
+  donations:
+    fields:
+      purposeAmount: "Amount"
+      months: "Number of months"
+      privacy: "Privacy"
+      comment: "Comment"
+      currency: "Currency"
+      donor:
+        email: "Email"
+        firstName: "First name"
+        lastName: "Last name"
+        phone: "Phone"
+      receipt:
+        name: "Name on the receipt"
+        idNumber: "ID / company number"
+        foreignEntity: "Foreign entity"
+      dedication:
+        dedicationType: "Dedication type"
+        name: "Dedicatee's name"
+        recipientName: "Recipient's name"
+        email: "Recipient's email"
+        personalMessage: "Personal message"
+    errors:
+      amount:
+        blank: "Enter an amount."
+        # Deliberately shows the shape rather than naming the rule: the donor who
+        # typed "1,800" needs to know what to type instead, not that a comma is
+        # ambiguous between locales.
+        malformed: "Enter an amount as digits, with at most two decimal places — for example 180 or 180.50."
+        not_positive: "Enter an amount greater than zero."
+        too_large: "That amount is too large."
+      months:
+        out_of_range: "Choose between %{min} and %{max} months."
+      privacy:
+        invalid: "Choose how this donation should be shown."
+    # Shown on the campaign page after a successful submit. It says "once the
+    # payment is confirmed" rather than "your donation is now on the page",
+    # because it is not: the row is created `pending` and only the worker's
+    # transition to `paid` puts it in the feed (D-03, D-08), and that transition
+    # can also be `failed`.
+    submitted: "Thank you. Your donation is being processed and will appear in Recent donations once the payment is confirmed."
+
   errors:
     messages:
       # Donation#snapshot_exchange_rate, when the currency has no rate on file.

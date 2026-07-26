@@ -995,3 +995,170 @@ checklist.
 - **Still outstanding from the handover, and now five phases old: nothing has been pushed and CI
   has never run.** Phase 8 adds a `Dockerfile` the workflow does not build and does not otherwise
   touch `.github/workflows/ci.yml`.
+
+---
+
+## Phase 6 — Donation form (complete)
+
+**What exists.** The app writes. `POST /:locale/:currency/campaigns/:slug/donations`
+creates a `pending` donation — or a `RecurringPlan` and all N of its installments —
+plus a `Dedication`, and hands the charge to `ProcessDonationJob`. In front of it,
+a two-step routed modal: `app/frontend/components/DonationModal.vue` and its two
+step components, opened from Phase 5's DONATE button and from the tier buttons it
+left inert. Five new server files (`AmountInput`, `DonationSubmission`,
+`DonationsController`, and edits to the router and the page serializer), three new
+client components and one new client module.
+
+**The modal is routed, and the routes render the campaign page.** `/donate/amount`
+and `/donate/details` are `campaigns#show` with a `:step` segment, echoed back as a
+`donationStep` prop; the overlay sits on that page rather than being a page of its
+own, so nothing behind it is rebuilt when the step changes. Stepping is
+`router.get(..., { only: ['donationStep'] })` — a partial reload of one string.
+What that buys is not tidiness: the back button steps back, a reload reopens the
+modal where it was, and a failed submit has a URL for the server to redirect to.
+
+**Validation errors round-trip because nothing round-trips.** Every navigation and
+the submit pass `preserveState`, so the modal is never remounted and `useForm`
+keeps the whole form — step 1 included — across a failed step 2. There is no
+second copy on the server to lose. What the server owes is a **303** back to the
+step-2 URL and an errors hash keyed by the names the form renders, which is why
+`DonationSubmission` translates in both directions: `donor_email` in,
+`donor.email` out, with the label taken from `donations.fields.*` so a message
+reads "Dedicatee's name can't be blank" and not "Dedication dedicatee name".
+
+**`reset: ['donations']` is the trap on the submit, and it is now written down.**
+D-13 says a new paid donation shifts the feed by one, so the pages a donor had
+appended are stale the moment a submit succeeds — which reads like a job for
+Inertia's reset. It is not. The client treats **any** visit carrying `only`,
+`except` or `reset` as a partial reload and sends the reset keys as the `only`
+list, so the redirect came back with `donations` alone: no `flash`, no
+`donationStep`, and a modal that never closed. It is also unnecessary —
+`mergeProps` is applied only to a partial reload, so a full visit replaces the
+feed outright, which *is* the reset. Found by reading the response in the log
+after a system spec failed on a missing flash, then confirmed in
+`@inertiajs/core`'s own source. The submit is now a plain visit and the reasoning
+is a comment beside it and D-14.
+
+**The amount is the piece that got the most attention, and it is one file.**
+`AmountInput.parse` is a regular expression and integer arithmetic — no `to_f`, no
+`BigDecimal`, no rounding, because rounding is the behaviour that must not happen
+here. It accepts `180`, `180.5`, `180.50` and `" 180 "`, and refuses `180.005`,
+`1,800`, `180.`, `.5`, `-180`, `0`, `1e3`, `""`, a Float and anything over a
+hundred million major units, each with a reason the form can print. Nineteen
+examples in `spec/values/amount_input_spec.rb` state, for every rejection, what
+`to_f` would have returned instead — `"1,800".to_f` is `1.0`, `"1e3".to_f` is
+`1000.0`, `"180.005".to_f * 100` is `18000.499999999996`. The client mirrors the
+same rules in `app/frontend/lib/amount.ts` to disable Continue; the server's parse
+is the one that decides, and a request spec drives all eight ugly inputs through
+the real endpoint.
+
+**Two real defects were found by the specs rather than by review.**
+
+- **`has_one` does not validate its target.** Only `has_many` does. A donation
+  built with an invalid dedication saved happily and dropped the dedication on the
+  floor — the donor asks for a notification, the charge goes through, and nothing
+  was ever written to notify from (D-09). Both owners now declare
+  `has_one :dedication, ..., validate: true`, and `DonationSubmission` unpacks the
+  resulting `dedication: is invalid` into the child's own per-field errors,
+  because "is invalid" is useless to a form with five dedication fields on it.
+- **A nested transaction is not a transaction.** The submission wraps its writes
+  so a `Donation`'s `after_create_commit` cannot hand a row to the worker before
+  the dedication exists. Without `requires_new: true` that block joins whatever
+  transaction encloses it, so a raise unwinds to the caller without undoing
+  anything — invisible in production, where nothing wraps a request, and very
+  visible under `use_transactional_fixtures`, where the "nothing was written"
+  example failed. The savepoint makes the rollback structural rather than
+  incidental.
+
+**The honest message about a failed charge is that there is no message.**
+`config.x.allow_payment_outcome_override` was checked before anything was built on
+it: it is **not** set in `config/environments/production.rb` and defaults to false
+in `config/application.rb`, so the param is ignored there and nothing user-facing
+may depend on it. The form never sends one. Settlement is asynchronous and there
+is no gateway (D-00), so the notice after a submit says the donation is being
+processed and *will appear once the payment is confirmed* — it does not promise
+success, and a `failed` outcome is an absence: the card never appears. Saying more
+at submit time would need a gateway this app does not have. The note is also on
+the form itself, before the donor commits, not only afterwards.
+
+**`flash` is a new shared prop and `donationStep` a new plain one**, and both are
+in the `have_exact_props` contract now rather than slipped in. Neither is a
+lambda, for `availableLocales`' reason: flash is two strings already read off the
+session and the step is a route segment, so D-13's "anything that costs a query or
+a render belongs in a lambda" does not apply. Both are filtered out of a partial
+reload with everything else, which is why the Phase 4 example asserting "Show more
+returns exactly `errors` and `donations`" still passes untouched.
+
+**One narrow, stated exception to D-13's server-side formatting.** The recurring
+total — `× 12` → `Equals: ₪2,160` — updates as the donor types and the server has
+never seen the number, so `lib/amount.ts` mirrors `Money#format` for that one
+string: symbol first in `en`, symbol last with a space in `he`, no minor units
+when there are none. Verified live against the real thing — a GBP tier at
+`/he/gbp/` printed `Equals: 1,585.80 £`, which is £44.05 × 36 formatted the way
+the server formats every other amount on that page.
+
+**Hebrew validation messages, found by looking rather than by testing.** A failed
+submit on a `/he/` URL printed I18n's *"Translation missing. Options considered
+were: …"* paragraph into the phone field: Rails ships its own validation messages
+in `en` only and `rails-i18n` is not in the Gemfile. `config/locales/he.yml` now
+carries the nine messages this form can actually produce, marked for Phase 7 to
+review as Phase 2 marked the mailer copy, and `config.i18n.fallbacks` moved from
+`production.rb` to `application.rb` so the *next* missing key reads as English
+rather than as an error report. Phase 7's completeness spec is what should catch a
+gap — the fallback hides it from the donor, not from the suite.
+
+**The form is `novalidate`, deliberately.** The email and phone inputs keep their
+types so a phone offers the right keyboard, but the browser's own validation is
+off. It was found the way these things are: a system spec's submit produced no
+request at all, because Chrome had silently swallowed it over an invalid
+`type="email"`. Two validators disagreeing about the same field is worse than one,
+and the server is the only authority on whether a donation is valid.
+
+**Two other decisions worth knowing.** The **currency is the URL's, never the
+form's** — the route segments are dropped before the params are permitted, so
+`DonationSubmission` is handed no currency at all and takes the one the controller
+resolved; the `currency` field D-06 lists is carried for fidelity with jgive's
+shape and is not an instruction. And **`wrap_parameters format: []`** on the
+donations controller, because ParamsWrapper was adding a partial copy of the body
+under a `donation` key nothing reads and logging an unpermitted-parameter warning
+on every submit.
+
+**Current suite: 480 examples, 0 failures** — 398 inherited, plus 19 for
+`AmountInput`, 49 request examples for create, and 14 system examples for the
+form. `spec/support/active_job.rb` is new: rspec-rails wires
+`ActiveJob::TestHelper` into `type: :job` only, and from here on draining the
+queue *is* the second half of the behaviour under test. Two Phase 4 examples were
+edited rather than loosened — the `have_exact_props` payload and the full-load key
+list both name `flash` and `donationStep` as literals, so adding a prop stays a
+deliberate edit to the contract.
+
+**Verified live** against the compose MySQL and Redis with a **real Sidekiq
+worker**, twice. A `name_only` ILS donation of `212.50` with a memory dedication:
+the deliberate email failure came back to step 2 with "Email is invalid" and step 1
+still held `212.50`, `Sarah Levi` and `Yosef Levi`; the corrected submit landed on
+the campaign page with the notice and an empty feed; three seconds later the worker
+had settled it and the card showed the name, the comment and **no amount**, with
+`₪212.50` in the progress block — the masking is about the card, not about the
+total. `Live.Check@Example.COM` was stored as `live.check@example.com`, the model's
+normalisation and not the controller's. The worker log shows `SendDedicationEmailJob`
+running and logging *"delivery disabled; not sending"* — enqueued, not delivered
+(D-09). Then a 36-month GBP plan submitted from `/he/gbp/`: 36 rows, **one** FX rate
+across all of them, exactly one `paid` and 35 `pending`, dated 2026-07-26 through
+2029-06-26. All of it was destroyed afterwards — the development database is back to
+its seeded state: 1 campaign, 2 contents, 5 tiers, 4 rates, 0 donations.
+
+**Deliberately not built (later phases own these):** no payment gateway, card
+fields or tokenisation — a donation is created `pending` and the placeholder worker
+resolves it (D-00, D-08); no accounts, login or admin; no scheduler for later
+installments — D-03 has none on purpose, and the demo charges month two by hand
+with `ProcessDonationJob.perform_later(id)`; `dir="rtl"`, mirrored layout and the
+full Hebrew set (Phase 7) — Hebrew text renders, RTL does not, and the form's
+chrome is still English through `strings.ts`'s deliberate `en` fallback; Kamal and
+the Dockerfile (Phase 8).
+
+**Open items.** Nothing blocking. Still outstanding and untouched: nothing has been
+pushed and CI has never run — six phases now. Phase 7 should review the Hebrew
+strings added here (`donations.*` and `errors.messages.*` in `he.yml`) alongside
+everything else it translates, and its completeness spec will be the first thing
+that can prove the set is whole.
+
