@@ -1,26 +1,35 @@
 <script setup lang="ts">
 /**
- * The preset amounts and the DONATE button.
+ * The preset amounts and the DONATE button — the two things that open the
+ * donation modal (D-06).
  *
- * **Nothing here is wired.** The form, the modal and the presets' behaviour are
- * Phase 6; this renders their surface so the page has the shape and the colours
- * the reference has, and so the D-04 conversion that already reaches the payload
- * is visible. Each tier shows the figure in the viewer's currency, with the
- * authored ILS figure beneath it when the two differ — which is the only place
- * on the whole page the viewer's favourite currency changes a number (D-13).
+ * Each tier shows the figure in the viewer's currency, with the authored ILS
+ * figure beneath it when the two differ, which is the only place on the whole
+ * page the viewer's favourite currency changes a number (D-13). Clicking one
+ * opens the form with that amount already chosen; the DONATE button opens it
+ * with nothing chosen.
  *
- * The tier buttons are `<button type="button">` with no handler rather than
- * `disabled`, because Phase 6 turns them into the form's radio group in place;
- * greying them out now would only have to be undone. The DONATE button is the
- * same: it is the real button, waiting for the modal that opens it.
+ * This component does not know where the modal lives or how it is opened. It
+ * emits the amount as a **string** — the same string `purposeAmount` carries and
+ * the server parses (`AmountInput`) — built from the tier's own `amountMinor` by
+ * integer arithmetic, because the conversion into the viewer's currency was
+ * already done on the server and re-deriving it here would be a second, worse
+ * one.
  */
 import type { AmountTier } from '@/types'
+import { amountMinorToInput } from '@/lib/amount'
 import { t } from '@/lib/strings'
 
 defineProps<{
   amountTiers: AmountTier[]
   locale: string
 }>()
+
+const emit = defineEmits<{ donate: [amount: string | null] }>()
+
+function chooseTier(tier: AmountTier) {
+  emit('donate', amountMinorToInput(tier.amount.amountMinor))
+}
 </script>
 
 <template>
@@ -30,7 +39,12 @@ defineProps<{
 
       <ul class="cd-donate__tiers" data-testid="amount-tiers">
         <li v-for="tier in amountTiers" :key="tier.id">
-          <button type="button" class="cd-donate__tier" data-testid="amount-tier">
+          <button
+            type="button"
+            class="cd-donate__tier"
+            data-testid="amount-tier"
+            @click="chooseTier(tier)"
+          >
             <span class="cd-donate__tier-amount">{{ tier.amount.formatted }}</span>
             <span
               v-if="tier.amount.currency !== tier.amountIls.currency"
@@ -42,7 +56,12 @@ defineProps<{
       </ul>
     </template>
 
-    <button type="button" class="cd-donate__button" data-testid="donate-button">
+    <button
+      type="button"
+      class="cd-donate__button"
+      data-testid="donate-button"
+      @click="emit('donate', null)"
+    >
       {{ t('donate', locale) }}
     </button>
   </section>

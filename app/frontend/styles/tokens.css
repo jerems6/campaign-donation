@@ -43,6 +43,11 @@
   --cd-grey-800: #505050;
   --cd-grey-900: #262626;
 
+  /* Validation messages on the donation form (Phase 6). Not a D-11 token — the
+     reference's own form was not measured for this — so it is stated here once
+     rather than repeated as a literal in three components. */
+  --cd-error: #c62828;
+
   --cd-shadow: #00000029;
   --cd-menu-shadow:
     0 3px 14px 2px rgba(13, 28, 86, 0.12),

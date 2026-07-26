@@ -3,7 +3,17 @@ export type FlashData = {
   alert?: string
 }
 
-export type SharedProps = {}
+/**
+ * Shared across every Inertia response (InertiaController). Empty on a normal
+ * page load; carries a notice after a successful donate, because that redirect
+ * lands on a page the new donation is deliberately not on yet (D-03, D-08).
+ *
+ * A partial reload does not carry it — Inertia filters shared props by `only`
+ * along with the rest.
+ */
+export type SharedProps = {
+  flash?: FlashData
+}
 
 /**
  * The prop payload built by CampaignPageSerializer. Keys are camelCase because
@@ -78,7 +88,62 @@ export type DonationFeed = {
   nextPage: number | null
 }
 
-export type CampaignPageProps = {
+/** D-07's three modes, and there is no fourth — no anonymous, no placeholder. */
+export type Privacy = 'public_donation' | 'name_only' | 'amount_only'
+
+export type DedicationType = 'honor' | 'memory'
+
+/**
+ * What step 2 submits, in jgive's own field names — D-06 keeps them for
+ * fidelity, so `purposeAmount` rather than `amount` and `dedication.name`
+ * rather than `dedicateeName`. The server translates them to column names in
+ * `DonationSubmission`, and translates its validation errors back, so an error
+ * arrives keyed by the field that is on screen.
+ *
+ * `purposeAmount` is a **string**, not a number, and that is the contract: the
+ * donor types one, a tier button writes one, and the server parses it to integer
+ * minor units without ever going through a float (`AmountInput`). Sending a
+ * JavaScript number here would put the value through IEEE 754 before it ever
+ * reached Ruby.
+ *
+ * `currency` carries what the URL already established (D-04, D-05). It is here
+ * because D-06 lists it; the server ignores it and charges in the URL's
+ * currency, because changing currency is a navigation.
+ */
+export type DonationFormData = {
+  recurring: boolean
+  currency: string
+  purposeAmount: string
+  months: number
+  comment: string
+  privacy: Privacy
+  dedication: {
+    hasDedication: boolean
+    dedicationType: DedicationType
+    name: string
+    /** Only rendered — and only sent — for a `memory` dedication (D-06, D-02). */
+    recipientName: string
+    email: string
+    personalMessage: string
+  }
+  donor: {
+    email: string
+    firstName: string
+    lastName: string
+    phone: string
+  }
+  receipt: {
+    differs: boolean
+    name: string
+    idNumber: string
+    foreignEntity: boolean
+  }
+}
+
+/** Which step of the routed modal is open, or null for none (D-06). */
+export type DonationStep = 'amount' | 'details' | null
+
+export type CampaignPageProps = SharedProps & {
   locale: string
   currency: string
   /**
@@ -89,6 +154,12 @@ export type CampaignPageProps = {
    */
   availableLocales: string[]
   availableCurrencies: string[]
+  /**
+   * The `:step` route segment echoed back — the cheapest prop on the page, and
+   * what makes the modal routed rather than client state (D-06). Stepping
+   * between `amount` and `details` is a partial reload of this one string.
+   */
+  donationStep: DonationStep
   campaign: CampaignContent
   progress: Progress
   amountTiers: AmountTier[]

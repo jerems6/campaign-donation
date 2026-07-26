@@ -35,15 +35,17 @@
 # is the definition of what a URL segment may be, and the nav's whole job is to
 # build `/:locale/:currency/` URLs the router will not redirect away from (D-13).
 class CampaignPageSerializer
-  attr_reader :campaign, :locale, :currency, :page, :per_page, :exchange_rates
+  attr_reader :campaign, :locale, :currency, :page, :per_page, :exchange_rates, :donation_step
 
-  def initialize(campaign:, locale:, currency:, page: 1, per_page: 10, exchange_rates: ExchangeRateService.new)
+  def initialize(campaign:, locale:, currency:, page: 1, per_page: 10,
+                 exchange_rates: ExchangeRateService.new, donation_step: nil)
     @campaign = campaign
     @locale = locale
     @currency = currency
     @page = page
     @per_page = per_page
     @exchange_rates = exchange_rates
+    @donation_step = donation_step
   end
 
   # A Hash, as before — but four of its six values are callables Inertia
@@ -78,6 +80,11 @@ class CampaignPageSerializer
       currency: currency,
       availableLocales: LocalisedUrl::LOCALES,
       availableCurrencies: LocalisedUrl::CURRENCIES,
+      # Which step of the donation modal is open, or nil for none (D-06). A
+      # plain value, and the cheapest prop on the page: it is the `:step` route
+      # segment echoed back, so the client's step navigation is a partial reload
+      # of this one string and nothing else is rebuilt behind the overlay.
+      donationStep: donation_step,
       campaign: -> { serializer.campaign_props },
       progress: -> { serializer.progress_props },
       amountTiers: -> { serializer.amount_tier_props },
