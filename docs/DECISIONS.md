@@ -89,6 +89,7 @@ Donation
   has_one :dedication
 
 Dedication
+  dedicatable            polymorphic — a Donation or a RecurringPlan
   dedication_type        honor | memory
   dedicatee_name         required
   recipient_name         optional, memory only
@@ -98,25 +99,38 @@ Dedication
 
 Money is stored in **minor units** (agorot/cents) as integers. Never floats.
 
+**Dedications are polymorphic and never copied.** One `Dedication` belongs to one owner —
+either a `Donation` (one-time) or a `RecurringPlan` (recurring) — enforced by a unique index on
+`[dedicatable_type, dedicatable_id]`. A recurring donation's dedication lives on the **plan**:
+its installments do **not** each get a copy, and anything that needs the dedication for an
+installment reads it through `donation.recurring_plan.dedication`. One commitment is one
+dedication **record** — but it is read once per paid installment, because that is when the D-09
+notification fires.
+
+**Donor fields are denormalised onto both `Donation` and `RecurringPlan`** — email, first and
+last name, phone, the receipt block, plus `privacy` and `comment`. This duplication is
+deliberate: a donation card must render from its own row, so the read side never has to load a
+plan to find out who gave and how they want to be shown. It also means an installment is a
+faithful record of what the donor supplied at submit time, even if the plan is later edited.
+Recurring installments therefore **copy the donor fields** but **not the dedication**.
+
 ---
 
-## D-03 Recurring donations — CONFIRM BEFORE PHASE 1
+## D-03 Recurring donations — CONFIRMED 2026-07-26
 
 Requirement as given: *one donation = one record; unpaid is not counted; at the end we have up
 to 36 cards.*
 
-**Interpretation:** a `RecurringPlan` is the commitment; each monthly charge is its own
-`Donation` row. A 36-month plan therefore yields up to 36 cards over its life.
+**Model:** a `RecurringPlan` is the commitment; each monthly charge is its own `Donation` row.
+A 36-month plan therefore yields up to 36 cards over its life.
 
-**Proposed mechanics:** on submit, create the plan **and all N installments at once** as
-`pending`, with `scheduled_on` set monthly from today. The payment worker processes only
-installments where `scheduled_on <= Date.current` — i.e. installment #1 today. This needs no
-scheduler, demonstrates the 36-card behaviour, and is trivially testable with time travel.
+**Mechanics:** on submit, create the plan **and all N installments at once** as `pending`, with
+`scheduled_on` set monthly from today. The payment worker processes only installments where
+`scheduled_on <= Date.current` — i.e. installment #1 today. This needs no scheduler,
+demonstrates the 36-card behaviour, and is trivially testable with time travel.
 
 Progress bar, donor count and cards all count **paid donations only**. A 36-month ₪180 plan
 contributes ₪180 to the goal today, not ₪6,480.
-
-> Say yes to this or give the alternative before Phase 1 starts.
 
 ---
 
@@ -212,6 +226,14 @@ No delivery. Build `DedicationMailer` with the templates and a `SendDedicationEm
 is enqueued but **no-ops behind a feature flag** (`config.x.deliver_dedication_emails = false`).
 Specs assert the job is enqueued, not that mail was sent.
 
+**When it fires — CONFIRMED 2026-07-26.** The notification is enqueued when a **paid donation
+for the dedication's owner is recorded**: on `pending → paid` for a one-time donation, and on
+**each installment reaching `paid`** for a recurring plan. Never on creation, and never on a
+failed charge. A 36-month plan with a dedication therefore enqueues one notification per paid
+month, reading the single dedication record through `donation.recurring_plan.dedication` (D-02)
+each time. The trigger is the status transition itself, so nothing needs to be recorded on the
+dedication to make this work — a donation that never reaches `paid` never notifies.
+
 ---
 
 ## D-10 Campaign authoring
@@ -221,6 +243,13 @@ campaign: goal ₪5,000,000, EN + HE title / subtitle / body / cover images / vi
 five amount tiers (₪180, ₪260, ₪360, ₪1,800, ₪5,000) with their EN and HE labels.
 
 Seeds must be idempotent — re-runnable without duplicating.
+
+**Seed assets.** Campaign images live in `db/seeds/images/` and are committed to the repo. Seeds
+key a blob on **filename plus checksum**: an unchanged file reuses its blob, so re-seeding is a
+no-op; a file replaced on disk purges the stale blob and its attachments so the new bytes reach
+the app. Every image the campaign renders — cover images **and every image inside a rich body** —
+must be a **local Active Storage attachment**. No external hosts: a body must never `<img src>`
+another site, so the page cannot break because someone else stopped serving a file.
 
 ---
 
@@ -240,7 +269,8 @@ Tabs           14px/500 — active #C300F4 w/ underline, inactive #000000
 ```
 
 Progress bar: dark-green fill on a grey track, with a campaign-coloured heart marker at the
-fill head (orange here — this is the per-campaign `accent_color`).
+fill head (orange here — this is the per-campaign `accent_color`). For the Orange Garden
+campaign `accent_color` is **`#F5811F`**, set by `db/seeds.rb`.
 
 ---
 
