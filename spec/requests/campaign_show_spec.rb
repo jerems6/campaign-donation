@@ -44,6 +44,13 @@ RSpec.describe "Campaign page" do
       errors: {},
       locale: "en",
       currency: "ILS",
+      # The vocabulary the nav's combined EN | ILS control offers (D-13). Codes
+      # only — the language names and currency symbols the chips print are
+      # presentation. Stated as literals here rather than derived from
+      # LocalisedUrl, so that adding a locale or a currency has to be a
+      # deliberate edit to the contract and not a silent one.
+      availableLocales: %w[en he],
+      availableCurrencies: %w[ILS USD CAD GBP],
       campaign: {
         slug: "orange-garden",
         accentColor: "#F5811F",
@@ -129,8 +136,32 @@ RSpec.describe "Campaign page" do
       get "/en/ils/campaigns/orange-garden"
 
       expect(inertia.props.keys).to match_array(
-        %w[errors locale currency campaign progress amountTiers donations]
+        %w[errors locale currency availableLocales availableCurrencies
+           campaign progress amountTiers donations]
       )
+    end
+  end
+
+  # "Show more" appends rather than replaces, and that is declared on the
+  # payload, not implemented on the page. `append: { items: :id }` puts
+  # `donations.items` in `mergeProps` and `donations.items.id` in `matchPropsOn`,
+  # which tells Inertia's client to concatenate the incoming cards onto the ones
+  # already rendered while replacing a row it has seen before in place — the
+  # duplicate half of D-13's offset-pagination shift.
+  #
+  # It is asserted on the raw page object because these keys are transport
+  # metadata, not props: `inertia.props` cannot see them.
+  describe "the donations merge prop" do
+    it "declares donations.items as an appending merge prop matched on id" do
+      inertia_partial_get("/en/ils/campaigns/orange-garden",
+                          only: :donations, component: "Campaigns/Show")
+
+      page_object = response.parsed_body
+      expect(page_object["mergeProps"]).to eq([ "donations.items" ])
+      expect(page_object["matchPropsOn"]).to eq([ "donations.items.id" ])
+      # The feed itself is not merged wholesale — page, totalCount and nextPage
+      # have to be replaced or "Show more" would never stop offering itself.
+      expect(page_object["deepMergeProps"]).to be_nil
     end
   end
 

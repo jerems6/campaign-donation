@@ -255,9 +255,26 @@ Seeds must be idempotent — re-runnable without duplicating.
 **Seed assets.** Campaign images live in `db/seeds/images/` and are committed to the repo. Seeds
 key a blob on **filename plus checksum**: an unchanged file reuses its blob, so re-seeding is a
 no-op; a file replaced on disk purges the stale blob and its attachments so the new bytes reach
-the app. Every image the campaign renders — cover images **and every image inside a rich body** —
-must be a **local Active Storage attachment**. No external hosts: a body must never `<img src>`
-another site, so the page cannot break because someone else stopped serving a file.
+the app. Cover images, and every asset the application itself ships — fonts included — are
+**local**: no external host may serve anything the page's own chrome depends on.
+
+**One stated exception, decided 2026-07-26 (Phase 5): the three images embedded in the seeded
+rich bodies stay hotlinked to `jgive.com`.** Five `<img>` tags across the two locale bodies,
+resolving to three distinct blobs. This was recorded as an open violation from Phase 1 to Phase 4
+and is now closed as a decision rather than fixed as a defect, for three reasons. JGive granted
+permission to reproduce the application and reuse its assets, so the request is authorised rather
+than a hotlink taken without leave. The signed blob URLs carry `"exp":null`, so they do not expire
+and cannot rot the way a temporary signed URL would. And the bodies are **authored content** — the
+one thing in this app a human wrote rather than the app generating — so the honest reproduction is
+the markup as authored, not a rewritten copy of it. Editing the seeds to re-host them would change
+the campaign's own text to satisfy a rule about the application's assets.
+
+The exception is exactly this wide: **these three images, inside `campaign_contents.body`, and
+nothing else.** Cover images, fonts, icons and every future asset remain local Active Storage
+attachments or repo files. A body image added later gets no such licence by precedent; if this
+campaign's copy is ever re-authored, the replacement images are local. The cost is stated rather
+than hidden: if JGive stops serving those three files, three figures inside the About-the-Project
+text render broken and the rest of the page is unaffected.
 
 ---
 
@@ -279,6 +296,72 @@ Tabs           14px/500 — active #C300F4 w/ underline, inactive #000000
 Progress bar: dark-green fill on a grey track, with a campaign-coloured heart marker at the
 fill head (orange here — this is the per-campaign `accent_color`). For the Orange Garden
 campaign `accent_color` is **`#F5811F`**, set by `db/seeds.rb`.
+
+### D-11a Progress bar and hero carousel — extracted 2026-07-26 (Phase 5)
+
+The two pieces D-11 named but never measured. Read out of the reference site's own stylesheet
+and bundle (`client/static/css/main.*.css`, `client/static/js/main.*.js`) rather than eyeballed,
+so the numbers are the site's, not an approximation of them.
+
+**The palette is MUI theme variables, and the greens in D-11 are two entries in it.** The bar's
+colours are stated as `var(--mui-palette-*)`, which resolve to:
+
+```
+success main   #008043   = D-11's "green dark"  — progress fill, donor-count figure
+success light  #14AE5C   = D-11's "green mid"   — percent and goal figures
+secondary main #C300F4   = D-11's brand magenta — carousel dots, active tab
+primary main   #191919   black — body copy, and the *label* text around the green figures
+grey 100/300/400/500/600/700/800/900
+               #F5F5F5 #E0E0E0 #C4C4C4 #B1B1B1 #858585 #666666 #505050 #262626
+```
+
+A detail D-11 flattened: in the progress block the **label is black and only the figure is
+green**. "12% funded" is `#191919` with `12%` in `#14AE5C`; "1,234 donors" is `#191919` with the
+count in `#008043`. The 26px/700 applies to the whole line.
+
+**Progress bar — an SVG line, not a div.**
+
+```
+track   stroke #B1B1B1 (grey 500), stroke-linecap round
+fill    stroke #008043 (success main), stroke-linecap round
+width   20px desktop ("thick"), 9px for the "thin" variant
+svg height  60px desktop, 40px at ≤575px
+geometry    inset = height/2 + 10; track runs x=inset … x=width-inset
+            fill  runs x=inset … x=inset + percent × (width - height - 20)
+marker  a square image of side = svg height, x = percent × (width - height - 20), y = 0
+```
+
+The wrapper bleeds past its column — `margin: 0 -30px`, `width: calc(100% + 60px)` — which is
+what lets the round caps sit outside the text block rather than inside it. Both the fill and the
+marker are animated in: the fill by `stroke-dasharray`/`stroke-dashoffset` over **4.5s linear**,
+the marker by a **1.5s fade beginning at 2s**, so the heart arrives while the bar is still
+filling. The marker is the per-campaign `accent_color` heart.
+
+**Hero carousel — react-slick, one slide at a time, dots only.**
+
+```
+slidesToShow 1   slidesToScroll 1
+autoplay true, autoplaySpeed 6000ms, transition speed 1000ms
+infinite true
+arrows false — dots are the only control
+rtl when locale is he (Phase 7 owns that)
+slide height 27.083vw desktop, 65.625vw at ≤575px; the image fills it 100% × 100%
+dots 11px circles (9px on mobile), 1px solid #C300F4 on transparent;
+     the active dot is filled #C300F4; 3px apart, below the image
+```
+
+The reference reverses its banner-image array before rendering. That is a quirk of how JGive
+orders the records, not a design rule, and is not reproduced — this app renders `coverImages` in
+the order the payload states.
+
+**Font.** Simona is JGive's own webfont, served from their bundle in five weights
+(300/400/500/800/900) with a Masada 800 display face. The five Simona `.woff` files are committed
+to `app/frontend/fonts/` and declared with local `@font-face` rules, under the same reuse
+permission as the campaign imagery — an application asset, so D-10's local-hosting rule applies
+and it is **not** hotlinked. There is no 700 face; a `font-weight: 700` request resolves to the
+800 Bold by CSS font matching, which is why D-11's tokens read 700 while the files say 800. If the
+reuse permission is ever read more narrowly than the maintainer reads it now, deleting those five
+files and dropping to the fallback stack is a one-file change.
 
 ---
 
@@ -336,6 +419,23 @@ and a cached 301 would outlive a change to the default campaign or the currency 
 reports which locale was actually rendered as `contentLocale`. Only a campaign with no content in
 any locale is a 404.
 
+**Offset pagination shifts by one when a donation reaches `paid` between two page requests, and
+the payload says so.** `Donation.publicly_visible` tie-breaks on `id`, so two rows written in the
+same microsecond cannot swap places *within* one query — but nothing stops the worker settling a
+donation between the "Show more" click and its response, which pushes every later row down one
+position and lands the last card of page 1 at the top of page 2. This is inherent to offset
+pagination and is the right trade for a recent-donations feed; a cursor would fix it and the page
+needs `totalCount` regardless.
+
+Two things follow, and both are contract rather than implementation detail. **`totalCount` is on
+every page of the feed, not just the first**, so a client that kept the previous value can see the
+count move and knows the window shifted. And **`donations` is declared an Inertia merge prop that
+appends at `donations.items` matched on `id`** — Inertia's client replaces a matching row in place
+instead of appending a second copy of it, so the duplicate half of the shift cannot reach the DOM.
+What neither mechanism recovers is the row that slid *off* the boundary in the other direction: it
+is simply not in either page, and it appears on the next reload. Phase 6 should treat that as
+known and stated, not as a bug to rediscover.
+
 **The four expensive props are resolved lazily.** `campaign`, `progress`, `amountTiers` and
 `donations` are lambdas, so a partial reload — which is what "Show more" sends — builds only the
 prop it asked for and does not pay for the Action Text render, the progress aggregates or the tier
@@ -343,3 +443,15 @@ conversions. `locale` and `currency` stay plain values. This changes *when* a pr
 what it contains, and the payload is asserted identical either way. Two consequences for later
 phases: **no prop may depend on another having been evaluated**, and anything added to this
 payload that costs a query or a render belongs in a lambda too.
+
+**`availableLocales` and `availableCurrencies` are plain values, and deliberately so** (added
+Phase 5, for the nav's combined `EN | ILS` control). They are the two frozen arrays
+`LocalisedUrl::LOCALES` and `LocalisedUrl::CURRENCIES` — the same vocabulary the route
+constraints and the URL normalisation are written against, so the nav cannot offer a segment the
+router would redirect away from. Wrapping a frozen constant in a lambda would cost a Proc
+allocation and an `instance_exec` to hand back an array that was already in memory, and would
+imply an expense that is not there. The rule from the paragraph above is about props that cost a
+query or a render; these cost neither. They carry codes only — `["en", "he"]` and
+`["ILS", "USD", "CAD", "GBP"]` — because the language names and currency symbols the chips
+display are presentation, and the server already owns the one place a currency symbol is
+load-bearing: the `formatted` string on every amount.

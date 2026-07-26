@@ -26,6 +26,14 @@
 # page needs them for the nav control and the form defaults (D-05, D-06).
 # `currency` is the viewer's preference and reaches exactly two places: the tier
 # amounts, and this echo. It never reaches a donation card (D-04).
+#
+# `availableLocales` and `availableCurrencies` are plain for the same reason and
+# then some: they are two frozen constants, and a lambda around a frozen array
+# would cost an allocation and an `instance_exec` to hand back something already
+# in memory while implying an expense that is not there. They come from
+# `LocalisedUrl` rather than from the model enums directly because that concern
+# is the definition of what a URL segment may be, and the nav's whole job is to
+# build `/:locale/:currency/` URLs the router will not redirect away from (D-13).
 class CampaignPageSerializer
   attr_reader :campaign, :locale, :currency, :page, :per_page, :exchange_rates
 
@@ -48,16 +56,32 @@ class CampaignPageSerializer
   # **controller**, not this object. A bare `-> { amount_tiers }` raises
   # NameError on CampaignsController. Captured locals survive `instance_exec`;
   # the receiver does not.
+  #
+  # `donations` is the one prop that is not a bare lambda. It is an
+  # `InertiaRails.merge` prop appending at `items` and matched on `id`, which is
+  # what turns "Show more" into an append instead of a replace: the client
+  # concatenates the incoming `donations.items` onto the ones already rendered,
+  # replaces everything else in the feed (`page`, `totalCount`, `nextPage`) with
+  # the fresh values, and — because of `match_on` — replaces a row it has already
+  # seen in place rather than rendering it twice. That last part is the duplicate
+  # half of D-13's offset-pagination shift, handled by the transport rather than
+  # by a computed on the page.
+  #
+  # A MergeProp is still resolved on demand, so this changes nothing about the
+  # laziness above: a partial reload of `donations` builds the feed and nothing
+  # else, and a partial reload of anything else does not build the feed.
   def to_h
     serializer = self
 
     {
       locale: locale,
       currency: currency,
+      availableLocales: LocalisedUrl::LOCALES,
+      availableCurrencies: LocalisedUrl::CURRENCIES,
       campaign: -> { serializer.campaign_props },
       progress: -> { serializer.progress_props },
       amountTiers: -> { serializer.amount_tier_props },
-      donations: -> { serializer.donation_feed_props }
+      donations: InertiaRails.merge(append: { items: :id }) { serializer.donation_feed_props }
     }
   end
 

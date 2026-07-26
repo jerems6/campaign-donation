@@ -688,3 +688,182 @@ image *inside* the rich bodies still resolves to an external host, so the deploy
 JGive continuing to serve them. The ready-to-use prompt is in `docs/HANDOVER.md` §7. Nothing in
 this session depends on it — the specs use factory bodies — but the body-embed query spec above was
 written with it in mind, because those bodies carry three images each.
+
+---
+
+## Phase 5 — Front end: layout and campaign page (complete)
+
+**What exists.** A real campaign page. `app/frontend/` now holds a stylesheet trio (`styles/`),
+three small TypeScript modules (`lib/`), one layout, seven components and the rewritten
+`pages/Campaigns/Show.vue`. The backend moved by two lines and one prop declaration; everything
+else in this phase is client-side. Phase 4's deliberately ugly template is gone.
+
+**Two decisions were amended before any of it was written, and both were overdue.**
+
+**D-10's open violation is closed as a decision, not fixed as a defect.** The three images
+embedded in the seeded rich bodies — five `<img>` tags across the two locales — stay hotlinked to
+`jgive.com`. D-10 now states the exception and its reasoning: JGive granted permission to
+reproduce the application and reuse its assets, the signed blob URLs carry `"exp":null` so they do
+not expire, and the bodies are **authored content**, the one thing in this app a human wrote rather
+than the app generating. Rewriting somebody's article to satisfy a rule about the application's own
+assets is the wrong trade. The exception is written narrowly — those three images, inside
+`campaign_contents.body`, and nothing else; cover images, fonts and every future asset stay local —
+and the cost is stated rather than hidden. `db/seeds.rb` is untouched. **Note for whoever maintains
+`docs/HANDOVER.md`:** its §7 "Seed cleanup" prompt is now obsolete and contradicts the amended
+D-10. That file is untracked, so this session left it alone.
+
+**D-13 now records the offset-pagination shift** that Phase 4's review found and left in a code
+comment. A donation reaching `paid` between two page requests pushes every later row down one, so
+the last card of page 1 arrives at the top of page 2. `totalCount` is on every page of the feed, not
+just the first, so a client that kept the previous value can see the count move. Phase 6 should
+treat it as known, not rediscover it.
+
+**And D-11 gained a D-11a**, because the two pieces D-11 named but never measured were needed
+before they could be built. They were read out of the reference site's own stylesheet and JS bundle
+rather than eyeballed.
+
+- **The palette is MUI theme variables**, and D-11's two greens are `success.main` (`#008043`) and
+  `success.light` (`#14AE5C`). The full grey ramp is now recorded. One thing D-11 flattened: in the
+  progress block **the label is black and only the figure is green** — "12% funded" is `#191919`
+  with `12%` in `#14AE5C`.
+- **The progress bar is an SVG line, not a div**: round-capped, `#008043` fill on a `#B1B1B1`
+  track, 20px stroke, 60px tall (40px on mobile), with `inset = height/2 + 10` and
+  `travel = width - height - 20`. The wrapper bleeds `margin: 0 -30px` so the caps sit outside the
+  text block. The fill draws itself in over 4.5s and the accent-coloured heart fades in at 2s.
+- **The hero is react-slick with dots only**: one slide, 6s autoplay, 1s transition, infinite, no
+  arrows, `27.083vw` tall (`65.625vw` on mobile), 11px magenta dots.
+
+**The body is treated as hostile markup, and the styling is built around that.** `campaign.body`
+is Action Text's sanitised output of authored HTML this app does not control. It **already opens
+with its own "About the Project" heading**, so the page renders none — a section heading here would
+put two on the screen — and it still carries JGive's CSS-module class names
+(`MenuItemAbout-module__header___wpi2I`, `RichTextContent-module__…`) plus MUI's `mui-*` utilities,
+because the sanitizer keeps `class` while stripping `style`, `id`, `data-*`, `target` and `rel`.
+Two rules follow and both are enforced by construction. Every class and custom property this app
+defines is `cd-`-prefixed, so a collision would have to be deliberate. And **`styles/base.css`
+contains no element selector at all** beyond `html`, `body` and box-sizing: a global `h2 { margin: 0 }`
+would silently restyle somebody's article. The body's own typography lives in `RichBody.vue`, where
+every rule is nested under `.cd-rich-body` and reaches the injected nodes through `:deep()`.
+
+One thing the seeded body still carries that nothing in scope owns: a trailing charity contact
+block ending in a "Go to non-profit's page" link to `/new/en/ils/charity-organizations/2602`, which
+is a JGive route and 404s here. It is authored content, D-00 puts Non-Profit Info out of scope, and
+this session was told not to touch the seeds — so it renders as authored. If it should go, it goes
+in `db/seeds.rb`, not in a template.
+
+**"Show more" is a partial reload of `donations` and the appending is the transport's, not the
+page's.** `donations` is now declared `InertiaRails.merge(append: { items: :id })`, which puts
+`donations.items` in `mergeProps` and `donations.items.id` in `matchPropsOn`. Inertia's client
+therefore concatenates the incoming cards onto the ones already rendered, replaces `page`,
+`totalCount` and `nextPage` with the fresh values, and — because of the id match — replaces a row it
+has already seen **in place** rather than rendering it twice. That is the duplicate half of D-13's
+shift, handled without a line of deduplication in any component. `router.reload` is used rather than
+`router.get`: it preserves scroll, state and URL by construction, and its options type does not even
+accept those flags. A MergeProp is still resolved on demand, so nothing about Phase 4's laziness
+changed — a partial reload of `donations` builds the feed and nothing else, and the existing
+"does not build the props it was not asked for" spec still passes untouched.
+
+**Two props were added to `CampaignPageSerializer` and nothing else on the server moved.**
+`availableLocales` and `availableCurrencies` are `LocalisedUrl::LOCALES` and
+`LocalisedUrl::CURRENCIES` — plain frozen arrays, deliberately not lambdas. D-13's "anything that
+costs a query or a render belongs in a lambda" is about expense, and these cost neither; wrapping a
+frozen constant would allocate a Proc and an `instance_exec` to hand back an array already in memory
+while implying a cost that is not there. They come from `LocalisedUrl` rather than the model enums
+because that concern is the definition of what a URL segment may be, and the nav's whole job is to
+build URLs the router will not redirect away from. They carry **codes only**: the language endonyms
+and the currency symbols the chips print are presentation, and the one place a currency symbol is
+load-bearing on the server is the `formatted` string, which already crosses.
+
+**`have_exact_props` in `campaign_show_spec.rb` was changed deliberately, not loosened.** The two
+new keys are stated as literals — `%w[en he]`, `%w[ILS USD CAD GBP]` — rather than derived from
+`LocalisedUrl`, so adding a locale or a currency has to be a deliberate edit to the contract rather
+than a silent one. That is the same reasoning as the route-constraint spec, from the opposite
+direction: that one walks the model constants to prove the router keeps up, this one pins the
+payload so it cannot drift without someone noticing.
+
+**Everything the nav does is a navigation.** The `EN | ILS` dropdown holds the language toggle and
+the four currency chips in one popover closed by `Done`, matching the reference. Each option is an
+Inertia `<Link>` to a different `/:locale/:currency/` URL (D-05) — there is no "apply" step and no
+client state to apply, which is why `Done` only closes the menu. It also closes on Escape and on a
+click outside.
+
+**The donation card branches on key presence and there is no `privacy` field to branch on** (D-07,
+D-13). `v-if="donation.amount"` and `v-if="donation.donorName"` are the whole of it, which is what
+makes masking-by-absence a property the template cannot undo. Timestamps are relative through
+`Intl.RelativeTimeFormat` — no date library, and it already knows both of D-05's locales, so `he`
+reads "לפני שעתיים" for free. Comments truncate at 120 characters behind Show more / Show less, and
+both the comment and the timestamp render in all three privacy modes.
+
+**The five tabs all render; four of them are `<button disabled>`.** Leaderboard, Teams, Non-Profit
+Info and Updates are out of scope (D-00), and the strip would not look like the reference with one
+tab in it. They are greyed, unfocusable, announced as disabled and titled with why. `<a href>` to
+a route that does not exist would look identical until somebody clicked it.
+
+**The amount tiers and the DONATE button render but nothing is wired** — Phase 6 owns the form, the
+modal and the presets' behaviour. They are here because D-11 gives them tokens, because the page's
+shape needs them, and because the tiers are where D-04's conversion becomes visible: each shows the
+figure in the viewer's currency with the authored ILS figure beneath when the two differ. They are
+live `<button>`s rather than disabled ones because Phase 6 turns them into the form's radio group in
+place.
+
+**Simona is committed to the repo.** Five `.woff` files in `app/frontend/fonts/`, declared with
+local `@font-face` rules and fingerprinted by Vite — an application asset, so D-10's local-hosting
+rule applies and it is not hotlinked. There is no 700 face; `font-weight: 700` resolves to the 800
+Bold by CSS font matching, which is why D-11's tokens read 700 and the files say Bold. This is done
+under the same reuse permission as the campaign imagery, and D-11a says how to back it out if that
+permission is ever read more narrowly: delete the five files and drop to the fallback stack, one
+file changed.
+
+**One layout bug found by looking rather than by testing, and worth knowing about.** The progress
+bar's `width: calc(100% + 60px); margin: 0 -30px` bleed makes the document 60px wider than the
+viewport, and on a phone that pushed *everything* — the nav's own control included — off the right
+edge. The reference contains it with `overflow-x: hidden` on its page root; this uses
+**`overflow-x: clip`**, which looks the same but does not turn the element into a scroll container
+and therefore does not silently break the `position: sticky` on the donations column inside it.
+Verified afterwards with device emulation: `scrollWidth == clientWidth == 390`.
+
+**Current suite: 398 examples, 0 failures** — 374 inherited, plus 1 request example and 23 system
+ones. `spec/system/` now holds `campaign_page_spec.rb` (rewritten around the real markup: title,
+subtitle, progress figures, the SVG bar with its accent-coloured marker read from the *computed*
+fill, the body rendered as HTML with exactly one "About the Project", the inert tabs, the carousel's
+dot-per-image and clone slide, Hebrew content at the `he` URL, and — carried forward unchanged in
+intent — **a masked donor's name absent from the rendered document**), `donation_list_spec.rb` (the
+three privacy modes, the ILS approximation and its masking, comment truncation both ways, a comment
+on a masked card, and Show more proving the first page is still on screen after the second arrives)
+and `localization_menu_spec.rb` (both controls in one popover, locale and currency each changing the
+URL, each preserving the other, Done, click-outside, and a walk over the model constants asserting
+the control offers exactly the segments the router accepts). One new request example pins the merge
+metadata — `mergeProps` and `matchPropsOn` are transport keys, not props, so it reads
+`response.parsed_body` rather than `inertia.props`, which cannot see them.
+
+**The three query-count specs are untouched and still green, including the body-embed
+characterisation test.** That one is written to fail if a later phase caches the rendered body —
+Phase 5 did not, so it did not, and nothing about it needed updating. If a future phase does cache
+it, that failure is the signal to update the example, not to delete it.
+
+**Verified live, not just in specs.** Against the compose MySQL and Redis with the real seeded
+Orange Garden campaign and twelve paid donations across the three privacy modes (one in GBP):
+`/en/ils/` renders the hero, the ₪ figures, the tier buttons, the authored body with its own
+heading and its JGive class names intact, and the donation list; `/he/gbp/` renders the Hebrew
+title, subtitle and body with money symbol-last (`2,844.29 ₪`) and tiers priced in GBP
+(`44.05 £`) against the ILS original — chrome still in English, and no RTL, both of which are Phase
+7's. A partial reload with `X-Inertia-Partial-Data: donations` and `?page=2` returned **200 with
+exactly `errors` and `donations`**, the merge metadata, page 2 of 12, and card key sets that
+confirm the masking (`name_only` with no `amount`, `amount_only` with no `donorName`). Desktop and
+mobile were screenshotted at 1440 and 390 CSS pixels. The twelve test donations were destroyed
+afterwards, so the development database is back to its seeded state: 1 campaign, 2 contents, 5
+tiers, 4 rates, 0 donations.
+
+**Deliberately not built (later phases own these):** the donation form, the routed two-step modal,
+the presets' wiring and anything that writes (Phase 6) — the tier buttons and DONATE are surface
+only; `dir="rtl"`, mirrored layout, Hebrew date formatting and the `he` half of
+`app/frontend/lib/strings.ts` (Phase 7) — that file is deliberately `Partial` for `he` and falls
+back to `en` key by key, so a `/he/` page today renders correct Hebrew *content* inside English
+chrome rather than inside blanks; Kamal and the Dockerfile (Phase 8). The reference's header
+hamburger, cart, search and login are not reproduced — D-00 puts them out of scope and dead
+ornaments would be worse than their absence.
+
+**Open items.** Nothing blocking. Still outstanding from the handover and untouched by this
+session: nothing has been pushed and CI has never run — five phases now, and the workflow has
+grown a font directory, five `.woff` binaries and 23 system specs since anyone last thought about
+it.
