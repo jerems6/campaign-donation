@@ -283,3 +283,47 @@ campaign `accent_color` is **`#F5811F`**, set by `db/seeds.rb`.
 - Deploy runs `db:seed` so the demo campaign exists.
 - Repo is **public** — no secrets committed. Kamal secrets via `.kamal/secrets` sourced from
   env, `master.key` never committed.
+
+---
+
+## D-13 Read-side payload — DECIDED 2026-07-26 (Phase 4)
+
+Questions D-04, D-05 and D-07 left open, settled while building the read side. Recorded here
+rather than in code comments so the front-end phases build against a stated contract.
+
+**Prop keys are camelCase** (`amountIls`, `donorCount`, `coverImages`), matching the field names
+D-06 already records for the form. One convention across the whole client surface.
+
+**Every amount crosses as `{ amountMinor, currency, formatted }`.** The string is formatted on
+the server, because the rules are per currency *and* per locale (D-04, D-05) and live in the
+locale files; the integer travels alongside so the front end can compare or sum without parsing
+a string or reimplementing `Money` in JavaScript.
+
+**Masking is absence.** A `name_only` card carries no `amount` key and an `amount_only` card no
+`donorName` key — not a null, not an empty string (D-07). `amountIls` is masked with `amount`,
+because it is the same fact in another currency. There is no `privacy` field in the payload:
+which keys are present *is* the mode. `comment` and `createdAt` are present in all three.
+
+**Donor count is donors, not donations** — `COUNT(DISTINCT donor_email)` over paid donations. A
+recurring donor who has paid twelve months is one donor. `donor_email` is the only identity the
+app has; there are no accounts (D-00).
+
+**Percent funded rounds down and is not capped.** A campaign one agora short reports 99%, never a
+100% it has not reached; an overfunded one reports its real number and the front end clamps the
+bar's width. Integer arithmetic, no Float.
+
+**Amount tiers carry both currencies** — the authored ILS figure and its equivalent in the
+requested one. This is the only place the viewer's favourite currency changes a number on the
+page, and it is the form default (D-04). It never reaches a donation card.
+
+**Bad URLs redirect, they do not 404** (D-05). A campaign URL with a missing, mistyped or
+upper-case locale/currency segment is normalised and redirected to the canonical one; an
+unrecognised segment falls back to `en` / `ILS`. A currency with no exchange rate on file also
+falls back to ILS rather than 500ing or quietly pricing at par. `/` redirects to the seeded
+campaign at the default locale and currency, because Phase 8 deploys to a domain root. All of
+these are **302, not 301** — they are corrections and defaults, not permanent canonical mappings,
+and a cached 301 would outlive a change to the default campaign or the currency set.
+
+**A campaign with no content in the requested locale falls back to the default locale's** and
+reports which locale was actually rendered as `contentLocale`. Only a campaign with no content in
+any locale is a 404.
