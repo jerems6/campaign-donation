@@ -65,7 +65,8 @@ RSpec.describe CampaignContent do
       with_images = create(:campaign_content, :with_cover_images)
 
       expect(with_images.cover_images).to be_attached
-      expect(with_images.cover_images.count).to eq(3)
+      expect(with_images.cover_images.count)
+        .to eq(Rails.root.glob('db/seeds/images/orange-garden-cover-*.jpg').count)
     end
   end
 end

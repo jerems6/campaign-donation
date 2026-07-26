@@ -33,17 +33,25 @@ RSpec.describe 'db/seeds.rb', type: :model do
       expect(campaign.content_for(:he).title).to eq('הגן הכתום')
     end
 
-    it 'authors bodies as rich text with headings, a list, a quote and an image' do
-      body = campaign.content_for(:en).body
+    # Asserted structurally rather than by wording: the copy is the maintainer's
+    # to edit, but it has to stay rich text with the elements Phase 5 styles.
+    it 'authors a substantial rich body with headings and images in both locales' do
+      campaign.campaign_contents.each do |content|
+        html = content.body.to_s
 
-      expect(body.to_s).to include('<h1>', '<h2>', '<ul>', '<li>', '<blockquote>')
-      expect(body.body.attachables.grep(ActiveStorage::Blob)).not_to be_empty
+        expect(html).to match(/<h[1-6][\s>]/)
+        expect(html).to match(/<img[\s>]|<action-text-attachment[\s>]/)
+        expect(content.body.to_plain_text.length).to be > 500
+      end
     end
 
-    it 'attaches cover images to each locale' do
+    it 'attaches every seed image to both locales' do
+      seed_images = Rails.root.glob('db/seeds/images/*.jpg').map { |path| path.basename.to_s }
+
+      expect(seed_images).not_to be_empty
       campaign.campaign_contents.each do |content|
         expect(content.cover_images).to be_attached
-        expect(content.cover_images.count).to eq(3)
+        expect(content.cover_images.map { |image| image.filename.to_s }).to match_array(seed_images)
       end
     end
 
@@ -79,10 +87,28 @@ RSpec.describe 'db/seeds.rb', type: :model do
     end
 
     it 'does not duplicate cover images or their blobs' do
-      expect(campaign.content_for(:en).cover_images.count).to eq(3)
-      expect(campaign.content_for(:he).cover_images.count).to eq(3)
-      # three covers plus the one image embedded in the body
-      expect(ActiveStorage::Blob.count).to eq(4)
+      english = campaign.content_for(:en).cover_images
+      hebrew = campaign.content_for(:he).cover_images
+      seed_image_count = Rails.root.glob('db/seeds/images/*.jpg').count
+
+      expect(english.count).to eq(seed_image_count)
+      expect(hebrew.count).to eq(seed_image_count)
+      # Both locales share one blob per file — no blob is uploaded twice.
+      expect(hebrew.blobs.map(&:id)).to match_array(english.blobs.map(&:id))
+      expect(ActiveStorage::Blob.count).to eq(seed_image_count)
+    end
+
+    # An image file swapped for a new one has to reach the app; matching on
+    # filename alone would go on serving the old bytes for ever.
+    it 'replaces a cover blob whose image file no longer matches' do
+      stale = campaign.content_for(:en).cover_images.blobs.first
+      stale.update!(checksum: 'not-the-checksum-of-the-file-on-disk')
+
+      seed!
+
+      expect(ActiveStorage::Blob.where(id: stale.id)).to be_empty
+      expect(campaign.content_for(:en).cover_images.count)
+        .to eq(Rails.root.glob('db/seeds/images/*.jpg').count)
     end
 
     it 'keeps one rich text per locale' do

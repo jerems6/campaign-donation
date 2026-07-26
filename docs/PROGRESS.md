@@ -119,29 +119,42 @@ Phase 4's server-side job (D-07). `Campaign#amount_tiers` is ordered by `positio
 `Campaign#to_param` is the slug, ready for `/:locale/:currency/campaigns/:slug`.
 
 **Seeds.** `db/seeds.rb` reproduces the Orange Garden campaign (slug `orange-garden`, goal
-₪5,000,000, accent `#F5811F`) with EN and HE title, subtitle, video link, rich body — headings,
-list, blockquote and an embedded image — three cover images per locale, and the five tiers
-₪180 / ₪260 / ₪360 / ₪1,800 / ₪5,000 with both labels. It also seeds the four D-04 fallback
-exchange rates, and deliberately **only writes a rate row when it does not already exist**, so a
-deploy's `db:seed` cannot push a rate `FetchExchangeRatesJob` has refreshed back to a stale
-fallback. Idempotency is achieved by find-or-initialize on natural keys (slug, locale, position),
-by finding blobs by filename so re-seeding reuses the same blob — which also keeps the body's
-`action-text-attachment` sgid stable — and by attaching only missing cover images rather than
-purge-and-reattach. Verified from an empty database: `db:seed` twice leaves 1 campaign,
-2 contents, 5 tiers, 4 rates, 4 blobs, 8 attachments. The file uses only locals and lambdas, no
-constants, so the seeds spec can `load` it repeatedly in one process.
+₪5,000,000, accent `#F5811F`) with EN and HE title, subtitle, video link and rich body, the cover
+images in `db/seeds/images/`, and the five tiers ₪180 / ₪260 / ₪360 / ₪1,800 / ₪5,000 with both
+labels. **The copy, the tier labels and the images are the real JGive ones**, supplied by the
+maintainer — the campaign's own About-the-Project markup in English and Hebrew, complete with
+headings, lists, quotes, figures and the Bibas-family imagery. It also seeds the four D-04
+fallback exchange rates, and deliberately **only writes a rate row when it does not already
+exist**, so a deploy's `db:seed` cannot push a rate `FetchExchangeRatesJob` has refreshed back to
+a stale fallback. Verified from an empty database: `db:seed` twice leaves 1 campaign, 2 contents,
+5 tiers, 4 rates, 2 blobs, 4 attachments. The file uses only locals and lambdas, no constants, so
+the seeds spec can `load` it repeatedly in one process.
 
-Two notes on the seed content. The reference campaign page is a JS app, so its text and images
-could not be scraped; the body copy is authored here in both locales and the four images in
-`db/seeds/images/` are generated placeholders at the right aspect ratio. Swap in the real JGive
-assets under the same filenames and nothing else changes. Only two tier labels were specified
-(D-02's "Plant a Tree of Life" and "Plant Two Trees"); the other three were written to match.
+Idempotency comes from find-or-initialize on natural keys (slug, locale, position), from
+attaching only the cover images that are missing rather than purge-and-reattach, and from keying
+blobs on **filename plus checksum**: an unchanged image file reuses its blob, so re-seeding is a
+no-op, while an image *replaced on disk* purges the stale blob and its attachments so the new
+bytes actually reach the app. Matching on filename alone silently served the old image for ever —
+that is worth remembering if Phase 8 ever swaps an asset on the deployed box.
 
-**Current suite:** 128 examples, 0 failures. Model specs for all seven models (validations,
+Two things Phase 5 should know before styling the body. The images inside the rich text are
+`<img>` tags **hotlinked to jgive.com** rather than Active Storage attachments, so the body
+depends on JGive continuing to serve them; download them into Active Storage if that matters for
+the demo. And Action Text sanitises on render: `div`, `span`, `figure`, `img`, `blockquote`, `ul`
+and the headings survive along with `class`, but `style`, `id`, `data-*`, `target` and `rel` are
+stripped — so any layout that depends on the inline styles in the seeded markup has to come from
+the stylesheet instead. The body also still carries JGive's own "About the Project" heading and
+its trailing charity contact block, which overlaps the Non-Profit Info tab that D-00 puts out of
+scope; trim it in the seed file if the Phase 5 page should not render it.
+
+**Current suite:** 129 examples, 0 failures. Model specs for all seven models (validations,
 enums, scopes, the conditional dedication rule, the installment rules, the 36-installment shape),
 a factory for every model plus global donor traits in `spec/factories/shared_traits.rb`, a
 `spec/factories_spec.rb` that creates every registered factory, and `spec/seeds_spec.rb` which
-loads the seed file twice. `yarn typecheck` and `yarn build` pass; the app boots.
+loads the seed file twice. The seeds spec asserts the campaign's *structure* — both locales, five
+tiers in order with both labels, a rich body with headings and images, every seed image attached
+to both locales, no duplicated blobs — rather than the wording, so the copy can be re-edited
+without the suite churning. `yarn typecheck` and `yarn build` pass; the app boots.
 
 **Factory vocabulary Phase 3 onward will want:** `:campaign` with `:with_contents` /
 `:with_amount_tiers`; `:campaign_content` with `:english` / `:hebrew` / `:with_cover_images`;
