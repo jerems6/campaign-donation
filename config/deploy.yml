@@ -89,10 +89,16 @@ proxy:
 # ---------------------------------------------------------------------------
 # Registry.
 # ---------------------------------------------------------------------------
+#
+# The username is a plain ERB lookup and the password is a secret lookup, and
+# the difference is not cosmetic: the list form (`- NAME`) tells Kamal to
+# resolve the name through `.kamal/secrets`, so anything written that way must
+# also be declared there. A Docker Hub username is not a secret — it is half the
+# public image name two lines above — so declaring it as one would mean carrying
+# it in the secrets file purely to satisfy the lookup.
 registry:
   server: docker.io
-  username:
-    - KAMAL_REGISTRY_USERNAME
+  username: <%= ENV.fetch("KAMAL_REGISTRY_USERNAME", "CHANGE_ME") %>
   password:
     - KAMAL_REGISTRY_PASSWORD
 
