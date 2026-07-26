@@ -1,0 +1,100 @@
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+# D-10: seeds are the only way a campaign is authored, and they must be
+# re-runnable. Phase 1 is done when `db:seed` twice leaves exactly one fully
+# populated campaign.
+RSpec.describe 'db/seeds.rb', type: :model do
+  subject(:campaign) { Campaign.find_by(slug: 'orange-garden') }
+
+  def seed! = Rails.application.load_seed
+
+  context 'after one run' do
+    before { seed! }
+
+    it 'creates the Orange Garden campaign with its ₪5,000,000 goal' do
+      expect(Campaign.count).to eq(1)
+      expect(campaign.goal_ils_minor).to eq(500_000_000)
+      expect(campaign.accent_color).to eq('#F5811F')
+    end
+
+    it 'authors both locales with title, subtitle, rich body and video' do
+      expect(campaign.campaign_contents.pluck(:locale)).to match_array(%w[en he])
+
+      campaign.campaign_contents.each do |content|
+        expect(content.title).to be_present
+        expect(content.subtitle).to be_present
+        expect(content.video_url).to start_with('https://')
+        expect(content.body).to be_present
+      end
+
+      expect(campaign.content_for(:en).title).to eq('The Orange Garden')
+      expect(campaign.content_for(:he).title).to eq('הגן הכתום')
+    end
+
+    it 'authors bodies as rich text with headings, a list, a quote and an image' do
+      body = campaign.content_for(:en).body
+
+      expect(body.to_s).to include('<h1>', '<h2>', '<ul>', '<li>', '<blockquote>')
+      expect(body.body.attachables.grep(ActiveStorage::Blob)).not_to be_empty
+    end
+
+    it 'attaches cover images to each locale' do
+      campaign.campaign_contents.each do |content|
+        expect(content.cover_images).to be_attached
+        expect(content.cover_images.count).to eq(3)
+      end
+    end
+
+    it 'creates the five amount tiers in order, with both labels (D-10)' do
+      tiers = campaign.amount_tiers.ordered
+
+      expect(tiers.map(&:amount_ils_minor))
+        .to eq([18_000, 26_000, 36_000, 180_000, 500_000])
+      expect(tiers.map(&:position)).to eq([0, 1, 2, 3, 4])
+      expect(tiers.map(&:label_en)).to all(be_present)
+      expect(tiers.map(&:label_he)).to all(be_present)
+      expect(tiers.first.label_en).to eq('Plant a Tree of Life')
+    end
+
+    it 'seeds the four fallback exchange rates with ILS as the base (D-04)' do
+      # pluck casts through the enum, so it yields the labels; the column itself
+      # holds the ISO codes.
+      expect(ExchangeRate.pluck(:currency)).to match_array(%w[ils usd cad gbp])
+      expect(ExchangeRate.lease_connection.select_values('SELECT currency FROM exchange_rates'))
+        .to match_array(%w[ILS USD CAD GBP])
+      expect(ExchangeRate.find_by(currency: 'ILS').rate_to_ils).to eq(1)
+    end
+  end
+
+  context 'when run twice' do
+    before { 2.times { seed! } }
+
+    it 'leaves exactly one fully populated campaign' do
+      expect(Campaign.count).to eq(1)
+      expect(CampaignContent.count).to eq(2)
+      expect(AmountTier.count).to eq(5)
+      expect(ExchangeRate.count).to eq(4)
+    end
+
+    it 'does not duplicate cover images or their blobs' do
+      expect(campaign.content_for(:en).cover_images.count).to eq(3)
+      expect(campaign.content_for(:he).cover_images.count).to eq(3)
+      # three covers plus the one image embedded in the body
+      expect(ActiveStorage::Blob.count).to eq(4)
+    end
+
+    it 'keeps one rich text per locale' do
+      expect(ActionText::RichText.where(record_type: 'CampaignContent').count).to eq(2)
+    end
+
+    it 'does not push a refreshed exchange rate back to its fallback' do
+      ExchangeRate.find_by(currency: 'USD').update!(rate_to_ils: 9.99)
+
+      seed!
+
+      expect(ExchangeRate.find_by(currency: 'USD').rate_to_ils).to eq(BigDecimal('9.99'))
+    end
+  end
+end

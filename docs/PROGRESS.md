@@ -72,3 +72,88 @@ records it as settled: a `RecurringPlan` holds the commitment, all N installment
 `pending` up front with monthly `scheduled_on` dates, and the worker processes only those with
 `scheduled_on <= Date.current` — so a ₪180 × 36 plan adds ₪180 to the progress bar today, not
 ₪6,480. Phase 1 is unblocked.
+
+---
+
+## Phase 1 — Domain model (complete)
+
+**What exists.** Seven migrations and seven models covering all of D-02: `Campaign`,
+`CampaignContent`, `AmountTier`, `ExchangeRate`, `RecurringPlan`, `Donation` and `Dedication`.
+Action Text and Active Storage were already installed and migrated in Phase 0, so
+`CampaignContent` uses `has_rich_text :body` and `has_many_attached :cover_images` directly.
+**All money is integer minor units** (`bigint`); the only decimals in the schema are
+`fx_rate_to_ils` and `rate_to_ils`, both `decimal(18,8)` — there is no float anywhere.
+
+**Shape worth knowing before Phase 2/3 touches it.** Enums are string-backed with lowercase keys,
+so predicates and scopes read like Ruby while the column holds the canonical value:
+`currency` → `ILS|USD|CAD|GBP` (`CurrencyEnum::CURRENCIES`, included by `Donation`,
+`RecurringPlan` and `ExchangeRate`), `status` → `pending|paid|failed`, `privacy` →
+`public_donation|name_only|amount_only` (`DonorDetails::PRIVACIES`), `locale` → `en|he`,
+`dedication_type` → `honor|memory`. Every enum uses `validate: true`, so an unknown value makes
+the record invalid rather than raising. One consequence to remember: `pluck(:currency)` casts
+through the enum and returns `"ils"`, while the column itself holds `"ILS"` — the seeds spec
+asserts both.
+
+Two concerns carry what Donation and RecurringPlan share: `CurrencyEnum` (the four currencies,
+`BASE_CURRENCY`) and `DonorDetails` (D-06 step-2 donor fields, the receipt-name block that
+becomes required when `donor_receipt_name_differs`, the `privacy` enum, email/name normalisation,
+and the `show_donor_name?` / `show_amount?` predicates Phase 4's serializer should mask with).
+Donor details are duplicated onto each installment rather than read through the plan, so a
+donation row renders without loading anything else.
+
+`Dedication` is **polymorphic** (`dedicatable`), because D-02 hangs one off both a `Donation` and
+a `RecurringPlan`; a unique index enforces one per owner and `dedicatable_type` is restricted to
+those two classes. `recipient_name` is rejected outright on an `honor` dedication — the form does
+not render the field for it (D-06) — and a blank submitted value normalises to `nil` instead of
+failing.
+
+Recurring structure per D-03 is **schema only**: `RecurringPlan` validates `months` in 2..36 and
+exposes `total_amount_minor`; `Donation#recurring?` is "has a plan", `installment_number` is
+required inside a plan and forbidden outside one, unique per plan, and cannot exceed the plan's
+`months`. A plan from another campaign is rejected. **Phase 3 still owns generating the
+installments and the job that processes them** — nothing here creates rows or knows what is due.
+
+Scopes: `Donation.paid` (the enum's own) and `Donation.publicly_visible`, which is `paid` ordered
+newest-first. Privacy mode does **not** affect visibility — all three modes appear, masking is
+Phase 4's server-side job (D-07). `Campaign#amount_tiers` is ordered by `position`, and
+`Campaign#to_param` is the slug, ready for `/:locale/:currency/campaigns/:slug`.
+
+**Seeds.** `db/seeds.rb` reproduces the Orange Garden campaign (slug `orange-garden`, goal
+₪5,000,000, accent `#F5811F`) with EN and HE title, subtitle, video link, rich body — headings,
+list, blockquote and an embedded image — three cover images per locale, and the five tiers
+₪180 / ₪260 / ₪360 / ₪1,800 / ₪5,000 with both labels. It also seeds the four D-04 fallback
+exchange rates, and deliberately **only writes a rate row when it does not already exist**, so a
+deploy's `db:seed` cannot push a rate `FetchExchangeRatesJob` has refreshed back to a stale
+fallback. Idempotency is achieved by find-or-initialize on natural keys (slug, locale, position),
+by finding blobs by filename so re-seeding reuses the same blob — which also keeps the body's
+`action-text-attachment` sgid stable — and by attaching only missing cover images rather than
+purge-and-reattach. Verified from an empty database: `db:seed` twice leaves 1 campaign,
+2 contents, 5 tiers, 4 rates, 4 blobs, 8 attachments. The file uses only locals and lambdas, no
+constants, so the seeds spec can `load` it repeatedly in one process.
+
+Two notes on the seed content. The reference campaign page is a JS app, so its text and images
+could not be scraped; the body copy is authored here in both locales and the four images in
+`db/seeds/images/` are generated placeholders at the right aspect ratio. Swap in the real JGive
+assets under the same filenames and nothing else changes. Only two tier labels were specified
+(D-02's "Plant a Tree of Life" and "Plant Two Trees"); the other three were written to match.
+
+**Current suite:** 128 examples, 0 failures. Model specs for all seven models (validations,
+enums, scopes, the conditional dedication rule, the installment rules, the 36-installment shape),
+a factory for every model plus global donor traits in `spec/factories/shared_traits.rb`, a
+`spec/factories_spec.rb` that creates every registered factory, and `spec/seeds_spec.rb` which
+loads the seed file twice. `yarn typecheck` and `yarn build` pass; the app boots.
+
+**Factory vocabulary Phase 3 onward will want:** `:campaign` with `:with_contents` /
+`:with_amount_tiers`; `:campaign_content` with `:english` / `:hebrew` / `:with_cover_images`;
+`:donation` with `:paid`, `:failed`, `:in_gbp`, `:recurring` (builds the plan on the same
+campaign) and `:with_dedication`; `:recurring_plan` with `:shortest` (2) / `:longest` (36);
+`:dedication` with `:memory` and `:for_recurring_plan`; global traits `:name_only`,
+`:amount_only`, `:with_comment`, `:different_receipt_name`.
+
+**Deliberately not built (later phases own these):** the `Money` value object,
+`ExchangeRateService` and any conversion or formatting (Phase 2); installment generation,
+`ProcessDonationJob`, status transitions and the payment-outcome flag (Phase 3); controllers,
+routes and serializers (Phase 4); everything front-end (Phases 5–7). `NoopJob` and its spec are
+still here — Phase 1 added no real job to supersede them, so Phase 3 should delete them along
+with `PagesController`, the `root` route and `Placeholder.vue` when it lands the first real
+worker.
