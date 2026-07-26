@@ -429,3 +429,262 @@ Phase 8's smoke checklist should charge a later installment by hand
 **Open items.** Phase 1's D-10 violation is still open and untouched: the three images inside the
 seeded rich bodies are hotlinked to jgive.com and need downloading into `db/seeds/images/`. Nothing
 in Phase 3 depends on it.
+
+---
+
+## Phase 4 — Read-side backend (complete)
+
+**What exists.** One route, one controller, six serializers and a deliberately ugly Vue page.
+`GET /:locale/:currency/campaigns/:slug` renders the `Campaigns/Show` Inertia component with the
+whole page as props; everything else in this phase exists to make that URL right or to make its
+payload right. The Phase 0 scaffolding is gone: `PagesController`, the `root` route and
+`Placeholder.vue` are deleted along with their two specs, and `root` now redirects rather than
+rendering.
+
+**The URL is the D-05 shape and nothing gets to 404 by accident.** The canonical route lives
+inside `scope ":locale/:currency"` with constraints on both segments. Three fallback routes catch
+everything that names a campaign without a usable pair — no segments, locale only, or a pair that
+does not match the constraints — and `CampaignsController#resolve` redirects to the canonical URL
+with whatever it could salvage: an unsupported locale becomes `en`, an unsupported currency
+becomes `ILS`, and an upper-case segment is simply downcased. `/` redirects to the seeded
+campaign at the default locale and currency, so Phase 8's bare hostname resolves to a real page;
+it 404s only against a database with no campaign in it at all, which is an unseeded deploy rather
+than a case to invent a page for.
+
+**Every one of these redirects is a 302, and that is a decision.** They are corrections and
+defaults, not permanent canonical mappings: the default campaign, the default locale and the set
+of priceable currencies can all change, and a 301 cached in a visitor's browser would outlive the
+change. One more redirect works the same way — a currency with **no exchange rate on file** falls
+back to ILS rather than 500ing or quietly pricing at par, because the amount tiers cannot be
+stated honestly without a rate. ILS itself never consults the rate table (Phase 2's identity
+shortcut), so the fallback always terminates.
+
+**The route constraints are literals and there is a spec whose job is to notice.** Routes are
+drawn before app constants are guaranteed to be loaded, so `config/routes.rb` spells `en|he` and
+`ils|usd|cad|gbp` out. `spec/requests/campaign_show_spec.rb` then walks `CampaignContent::LOCALES`
+and `CurrencyEnum::CURRENCIES` themselves and asserts all eight combinations still route and echo
+their segments back — so adding a locale or a currency to a model without touching the route
+fails in the suite, not in production.
+
+**`LocalisedUrl` is where the two segments are normalised, once.** It exposes `current_locale`
+("en") and `current_currency` (`"ILS"` — the ISO code, because that is what `Money`,
+`ExchangeRate` and the enum all speak, while the URL carries `ils`), and defines
+`default_url_options` so every path helper and redirect in the controller carries both segments
+without restating them. `I18n.locale` is set with an `around_action`, not a `before_action`:
+it is thread-local and a `before` would leak the request's locale into whatever the thread
+serves next.
+
+**The payload contract is now written down as D-13**, not left in code comments — camelCase keys,
+`{ amountMinor, currency, formatted }` for every amount, masking-by-absence, donors-not-donations,
+percent rounded down and uncapped, tiers in both currencies, redirect-don't-404. Read D-13 before
+changing a prop; it is the thing Phase 5 and Phase 6 build against.
+
+**Masking is absence, and the specs are built to fail if that ever softens.** `DonationSerializer`
+omits the key: a `name_only` card has no `amount` key and an `amount_only` card no `donorName`
+key, not a null and not an empty string (D-07). `amountIls` is masked alongside `amount`, because
+it is the same fact in another currency and hiding one while shipping the other would hide
+nothing. There is deliberately **no `privacy` field** in the payload — which keys are present *is*
+the mode, so the front end cannot drift into rendering a value it was handed anyway.
+
+**A correction to the Phase 0 note, which matters for anyone writing these assertions.** Phase 0
+recorded that `inertia_rails`' `have_no_prop` matcher "is exactly what Phase 4 needs" for this.
+It is not. `have_no_prop` is built by `define_key_absent_matcher`, which calls
+`props.key?(...)` — **top-level props only**. It cannot see inside `props[:donations][:items][0]`,
+which is where every masked field actually lives. `spec/requests/campaign_privacy_spec.rb`
+therefore reads the parsed prop hash directly and asserts the card's **exact key set** with `eq`,
+which fails both when a masked key reappears and when an unexpected one is added, plus explicit
+`not_to have_key` lines so the failure message names the regression. Note also that
+`expect(...).not_to include(a, b)` is *not* usable here: it is satisfied when only one of the two
+is missing. Belt and braces on top of that, three examples assert against `response.body` — the
+initial page's props are embedded in the HTML, so that is the whole payload the browser is handed,
+and a leaked name or sum shows up there whatever the template does. One of those examples has a
+subtlety worth keeping: it needs a *second* paid donation, because masking hides a card's figure
+and cannot hide that donation from the progress total. Asserting that a masked donation's amount
+is absent from a document whose aggregate *is* that amount asserts the wrong thing.
+
+**Progress reads paid donations only and reads them the way D-03 means.** `raised` sums
+`amount_ils_minor` — the snapshot, so a rate that moves later does not restate the bar — and a
+36-month ₪180 plan contributes ₪180 today, not ₪6,480, which is specced against a real 36-row
+plan with one installment paid. `donorCount` is `COUNT(DISTINCT donor_email)`: **donors, not
+donations**, so a recurring donor who has paid twelve months is one donor. That is an
+interpretation of D-03's "donor count", now recorded in D-13; if the reference site counts
+donations instead, D-13 is the place it changes and `ProgressSerializer#donor_count` is the only
+line that moves. `percent` is integer division, so it rounds down — a campaign one agora short
+reports 99% and never a 100% it has not reached — and it is uncapped, because an overfunded
+campaign should say so and clamping a bar's width is the front end's business.
+
+**Donation cards obey D-04 regardless of the viewer.** A card reports the currency the donor gave
+in, plus an ILS approximation when that was not ILS, and the ILS line is omitted when the donation
+was already in ILS because there is nothing to approximate. The viewer's favourite currency
+reaches exactly two places in the whole payload: the amount-tier figures (the form's defaults) and
+the top-level `currency` echo. It never touches a card. Verified live as well as in specs — a GBP
+donation viewed at `/he/usd/` renders `50 £` with `204.29 ₪` under it.
+
+**Campaign content is rendered server-side.** `CampaignSerializer` picks the `CampaignContent`
+for the requested locale, falls back to the default locale's when that language has not been
+written, and reports which one it actually used as `contentLocale` so the front end knows the
+fallback happened; only a campaign with content in *no* locale is a 404. The rich body crosses as
+Action Text's own rendered, sanitised HTML — `body.to_s`, not the raw markup and not the RichText
+record's default `as_json` — which keeps Trix out of the client bundle entirely (there is no
+authoring UI, D-10). Cover images are same-origin **paths**, not URLs, so no host has to be
+configured correctly per environment.
+
+**Pagination is hand-rolled: two integers and a `LIMIT`.** No gem — the page needs a total count
+for "Show more" anyway. `DonationFeedSerializer` paginates `publicly_visible` (paid, newest first,
+tie-broken by id, so a page boundary cannot duplicate or skip), ten to a page from
+`CampaignsController::DONATIONS_PER_PAGE`, and reports `page` / `perPage` / `totalCount` /
+`totalPages` / `nextPage`. `nextPage` is `nil` rather than an out-of-range number, so "Show more"
+is a question the front end asks of the payload rather than one it works out. A page past the end
+is an empty feed, not an error; a missing, zero, negative or non-numeric `page` is page 1.
+**Phase 5 should consider re-declaring `donations` as an Inertia merge prop** so "Show more"
+appends instead of replacing — the payload shape already supports it and nothing here would change.
+
+**Current suite: 364 examples, 0 failures** — 302 inherited, minus the two placeholder specs,
+plus 61 request examples and 3 system ones. `spec/requests/` now holds `campaign_show_spec.rb`
+(the exact prop payload via `have_exact_props`, both locales, all four currencies, the content
+fallback, cover images), `campaign_privacy_spec.rb` (the three modes and the absence assertions
+above), `campaign_progress_spec.rb`, `campaign_donations_feed_spec.rb` (pagination, boundaries,
+paid-only, one card per paid installment) and `campaign_routing_spec.rb` (every redirect, plus
+root against an empty database). `spec/system/campaign_page_spec.rb` replaces the placeholder
+system spec and proves the Rails → Inertia → Vue round trip still works, including that a masked
+name is absent from the rendered DOM. No spec touches the network; `spec/no_network_spec.rb` is
+untouched and still green. `yarn typecheck` and `yarn build` pass — the nested
+`pages/Campaigns/Show.vue` resolves fine through `@inertiajs/vite`.
+
+**One factory trap that cost a debugging round, worth knowing.** `:donation` states
+`amount_ils_minor { 18_000 }` and `fx_rate_to_ils { 1.0 }` outright, and `Donation`'s snapshot
+callback is `||=`, so `create(:donation, amount_minor: 25_000)` silently keeps an ILS equivalent
+of ₪180 and every progress assertion built on it is wrong in a way that still passes. Use the
+`:snapshotted` trait whenever you override `amount_minor` — it nils both columns and lets the
+model derive them, which needs no `exchange_rates` row for ILS.
+
+**Also added:** `spec/serializers` to the derived-metadata list in `spec/support/rails_types.rb`.
+Phase 4 writes no serializer specs — the request specs cover them against the real payload, which
+is stronger — but that directory is an obvious place for a later phase to add one, and without a
+Rails type it would run outside the transactional wrapper and leak rows.
+
+**Verified live, not just in specs.** Against the compose MySQL and Redis in development, with the
+real seeded Orange Garden campaign: `/` and `/fr/eur/campaigns/orange-garden` both 302 to
+`/en/ils/campaigns/orange-garden`; `/he/gbp/…` returned the Hebrew title, subtitle, body and tier
+labels with `44.05 £` tier amounts against `180 ₪` authored, and both seeded cover images as
+`/rails/active_storage/…` paths; three donations in the three privacy modes produced exactly the
+right key sets on their cards, and a public GBP donation viewed at `/he/usd/` reported `50 £` plus
+`204.29 ₪`. The four test donations were destroyed afterwards, so the development database is back
+to its seeded state.
+
+**Deliberately not built (later phases own these):** all styling, design tokens, the layout, the
+nav bar and its combined `EN | ILS` dropdown, the hero carousel, the tab strip, relative
+timestamps and comment truncation (Phase 5) — `Campaigns/Show.vue` renders the props with
+`data-testid` hooks and nothing else, and Phase 5 should replace its template wholesale; the
+donation form and anything that writes (Phase 6); `dir="rtl"`, the full `he` locale files and
+Hebrew date formatting (Phase 7) — note the payload is already locale-correct, so Phase 7's job
+here is presentation, not serialization; Kamal and the Dockerfile (Phase 8). The payload also
+carries no list of available locales or currencies: the nav control that needs them is Phase 5's,
+and it can add two lines to `CampaignPageSerializer`.
+
+**Open items.** Phase 1's D-10 violation is still open and now more visible: the three `<img>`
+tags inside the seeded rich bodies are hotlinked to jgive.com, and the campaign page **renders
+those bodies**, so the live page currently depends on JGive continuing to serve three files. The
+ready-to-use seed-cleanup prompt is in `docs/HANDOVER.md` §7. Nothing in Phase 4 depends on it,
+and the specs use factory bodies, so the suite is unaffected either way. Also still outstanding
+from the handover: nothing has been pushed and CI has never run — the workflow does build test
+assets before `rspec`, so the new system spec should be fine, but that is unverified.
+
+---
+
+## Phase 4 — review corrections (complete)
+
+Four changes on top of the Phase 4 commit, from review. Suite is **373 examples, 0 failures**;
+`yarn typecheck` and `yarn build` pass.
+
+**D-04 now records what Phase 3 built.** A recurring plan is priced once: the rate is looked up at
+plan creation and written onto every installment, so month 30 credits the progress bar at the rate
+the donor committed at. It was implemented, and in `PROGRESS.md`, but missing from the decision
+doc. The entry also records why the plan itself has no FX column — with all N months created in the
+same instant the rows *are* the snapshot, and an `amount_ils_minor` on the plan would invite the
+"₪6,480 today" reading D-03 rules out.
+
+**Props are lazy now, which is what makes "Show more" cheap.** `campaign`, `progress`,
+`amountTiers` and `donations` are lambdas; `locale` and `currency` stay plain strings.
+`InertiaRails::PropsResolver` calls a prop only if the request asks for it, so a partial reload of
+`donations` no longer re-renders the Action Text body, re-runs the progress aggregates or re-prices
+every tier through the rate table just to return one more page of cards. The resolved payload is
+byte-identical: `have_exact_props` passes unchanged, which was the point of asserting it that way.
+
+**One trap here, and it is not obvious.** `InertiaRails::PropEvaluator` resolves a Proc with
+`controller.instance_exec(&prop)`, so inside a prop lambda `self` is the **controller**, not the
+serializer — a bare `-> { amount_tiers }` raises `NameError` on `CampaignsController`. Captured
+locals survive `instance_exec`; the receiver does not. `CampaignPageSerializer#to_h` therefore
+captures `serializer = self` and each lambda goes through it, which is also why the four
+`*_props` methods are public. Anything Phase 5 or 6 adds to this payload has to do the same.
+
+**A second consequence, now recorded in D-13: no prop may depend on another having been
+evaluated.** With eager props that was accidentally safe; with lazy ones a partial reload can
+resolve `donations` and nothing else.
+
+**Partial reloads needed a test helper, because the gem's does not work for this.**
+`inertia_reload_only` sends no `X-Inertia-Version`, and `InertiaRails::Middleware` answers a
+versioned GET whose version does not match with a **409** and an `X-Inertia-Location` — correct
+behaviour, but it means the shipped helper cannot exercise a *successful* partial reload. It also
+repeats `request.fullpath`, so it cannot ask for page 2. `spec/support/inertia_helpers.rb` adds
+`inertia_partial_get(path, only:, component:, params:)`, which sends the configured version and
+takes a path. Phase 5 will want it for the real "Show more".
+
+**Both flagged code comments turned out to be true, and both are now specced rather than trusted.**
+`Donation.publicly_visible` already had the `id: :desc` tie-break, and `DonorDetails` already
+normalises `donor_email` with `strip.downcase` on write. The comments were rewritten to name where
+the behaviour actually lives and to stop overclaiming: the feed's comment now says what the
+tie-break does and does *not* buy — a donation reaching `paid` between two page requests still
+shifts the window by one, which is inherent to offset pagination and the right trade for a recent-
+donations feed. New examples pin both: donations created with a **deliberately identical
+`created_at`** page without repeating or skipping (that is the case the tie-break exists for, and
+the earlier boundary spec only passed because distinct microsecond timestamps hid it), and three
+donations submitted as `Dana@Example.com`, `  dana@example.com  ` and `DANA@EXAMPLE.COM` count as
+one donor. That last one matters because Phase 6 submits the field as free text.
+
+**Preloading cut the page from 17 queries to 11, and found two things on the way.**
+
+- **`Campaign#content_for` was throwing the preload away.** It used `find_by`, which issues a
+  query even against an already-loaded association, so every preloaded content row, rich text,
+  attachment and blob was re-fetched one query at a time — including a separate `SELECT` per
+  cover-image blob. It now uses `detect`, which reads the loaded records and, when nothing is
+  loaded, costs one query for at most two rows. This is the load-bearing piece of the whole
+  preload; if it ever goes back to `find_by`, the N+1 returns silently.
+- **`ProgressSerializer` was running the same `SUM` twice**, because `to_h` and `percent` each
+  called `raised`. Memoised.
+
+**And one correction to the review instruction itself: `embeds_attachments: :blob` is deliberately
+*not* in the preload.** It looks like the fix for a body full of images — it is what
+`with_all_rich_text` preloads — but it does not help, and it is worth knowing why before someone
+adds it back. Rendering an embed never goes through the `embeds` association: Action Text resolves
+each `<action-text-attachment sgid="…">` through `ActionText::Attachable.from_attachable_sgid`,
+which is a `GlobalID::Locator.locate_signed`, i.e. a fresh `find` per node. Rails has no identity
+map, so the preloaded blob is not the object the locator hands back. Measured by counting SQL:
+including it added two queries (the embed attachments, and their blobs in one `IN`) and removed
+none of the three per-embed lookups. The preload keeps `campaign_contents`, `rich_text_body` and
+the `cover_images` attachment/blob chain, all of which measurably work.
+
+**Three query-count specs guard this**, using a new `queries_issued` helper in
+`spec/support/query_counting.rb`. They assert relative counts, not absolute ones, so they do not
+churn when an unrelated query is added: four cover images cost no more queries than one, and a body
+with three embedded images costs exactly two more than one. That last is a **characterisation
+test** — it pins a known limitation rather than a guarantee, and it is written to fail if anyone
+changes the situation in either direction. If a later phase caches the rendered body (the obvious
+fix, and the reason D-01 puts Redis behind `config.cache_store`), that spec should start failing,
+and that is the signal to update it, not to delete it.
+
+**Verified live** against compose MySQL/Redis with the real seeded campaign, in both locales: `en`
+and `he` each render their own title, subtitle, body and tier labels, cover images serve from
+`/rails/active_storage/…`, and money formats symbol-first in `en` and symbol-last in `he`. A full
+load returns all seven prop keys; a partial reload with `X-Inertia-Partial-Data: donations`
+returns **200 with exactly `errors` and `donations`**. The check created no rows — the development
+database is still at its seeded state.
+
+**D-10 is still open, and this session did not close it.** The instruction to clear the
+open-violation note assumed the seed cleanup ("part A") had landed; it has not — its text was not
+in the prompt, and `db/seeds.rb` still carries five `<img>` tags hotlinked to `jgive.com` across
+the two locales. The live check above confirms it directly: the cover images are local, but every
+image *inside* the rich bodies still resolves to an external host, so the deployed page depends on
+JGive continuing to serve them. The ready-to-use prompt is in `docs/HANDOVER.md` §7. Nothing in
+this session depends on it — the specs use factory bodies — but the body-embed query spec above was
+written with it in mind, because those bodies carry three images each.
