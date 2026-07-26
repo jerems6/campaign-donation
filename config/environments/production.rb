@@ -22,6 +22,14 @@ Rails.application.configure do
   # config.asset_host = "http://assets.example.com"
 
   # Store uploaded files on the local file system (see config/storage.yml for options).
+  #
+  # This is deliberate rather than a leftover default (D-12). The only blobs in
+  # this app are the seeded cover images, and D-10 requires every application
+  # asset to be served locally. The consequence is that the disk is state:
+  # `config/deploy.yml` mounts /rails/storage as a Kamal volume, without which
+  # the images vanish on every deploy and the campaign page renders broken
+  # `<img>` tags that `db:seed` will not repair — seeds skip an image that is
+  # already attached, so the records outlive the bytes.
   config.active_storage.service = :local
 
   # Assume all access to the app is happening through a SSL-terminating reverse proxy.
@@ -46,27 +54,31 @@ Rails.application.configure do
   # Don't log any deprecations.
   config.active_support.report_deprecations = false
 
-  # Replace the default in-process memory cache store with a durable alternative.
-  # config.cache_store = :mem_cache_store
+  # The cache store and the Active Job adapter are both set in
+  # config/application.rb — Redis for both, per D-01 — because they are
+  # properties of the application rather than of one environment, and the
+  # deploy points them at the Kamal Redis accessory with REDIS_URL.
 
-  # Replace the default in-process and non-durable queuing backend for Active Job.
-  # config.active_job.queue_adapter = :resque
+  # Mail is built and addressed, and then deliberately goes nowhere (D-09).
+  #
+  # There is no mail provider on this deploy and no phase owns one, so
+  # `config.x.deliver_dedication_emails` is false (its default, set in
+  # config/application.rb) and `SendDedicationEmailJob` logs the address it
+  # would have written to instead of building a message. These three lines are
+  # the second line of defence: if anything ever reaches Action Mailer anyway,
+  # it must not try to open an SMTP connection to localhost:25 and must not
+  # raise when that fails. Turning delivery on is therefore two changes, not
+  # one — which is the point.
+  config.action_mailer.perform_deliveries = false
+  config.action_mailer.raise_delivery_errors = false
 
-  # Ignore bad email addresses and do not raise email delivery errors.
-  # Set this to true and configure the email server for immediate delivery to raise delivery errors.
-  # config.action_mailer.raise_delivery_errors = false
-
-  # Set host to be used by links generated in mailer templates.
-  config.action_mailer.default_url_options = { host: "example.com" }
-
-  # Specify outgoing SMTP server. Remember to add smtp/* credentials via bin/rails credentials:edit.
-  # config.action_mailer.smtp_settings = {
-  #   user_name: Rails.application.credentials.dig(:smtp, :user_name),
-  #   password: Rails.application.credentials.dig(:smtp, :password),
-  #   address: "smtp.example.com",
-  #   port: 587,
-  #   authentication: :plain
-  # }
+  # Host for URLs in mailer templates. Set from the deploy's own domain rather
+  # than left at the generated example.com, so a link in a preview is at least
+  # the right host.
+  config.action_mailer.default_url_options = {
+    host: ENV.fetch("APP_HOST") { "localhost" },
+    protocol: "https"
+  }
 
   # Enable locale fallbacks for I18n. Redundant since Phase 6 — config/
   # application.rb turns them on for every environment, because the donation

@@ -1034,3 +1034,204 @@ strings added here (`donations.*` and `errors.messages.*` in `he.yml`) alongside
 everything else it translates, and its completeness spec will be the first thing
 that can prove the set is whole.
 
+
+---
+
+## Phase 8 — Deploy (build complete; live deploy not yet run)
+
+**Read this first, because two things about this session are not the usual shape.**
+
+**The kickoff prompt's premise was out of date.** It said Phases 5, 6 and 7 were not built and that
+the app was "the Phase 4 read side: a real campaign route serving an unstyled props-only Vue page".
+Phase 5 is in fact complete and merged (`e2f4bfa`, merge `950178b`), and `PHASES.md` line 14 already
+reads `[x] 5`. What gets deployed is therefore the styled campaign page — hero carousel, progress
+SVG, nav dropdown, tab strip and donation list — not a props dump. Nothing in this session's scope
+changed as a result: Phase 8 builds no front end either way.
+
+**A second Claude Code session was building Phase 6 in the same working directory at the same
+time.** Its work was present and uncommitted while this session ran: `app/controllers/
+donations_controller.rb`, `app/forms/donation_submission.rb`, `app/values/amount_input.rb`,
+`app/frontend/lib/amount.ts`, and edits to `campaigns_controller.rb`, `inertia_controller.rb`,
+`campaign_page_serializer.rb`, `routes.rb`, `strings.ts` and both locale files. **None of it is in
+this commit** — everything was staged by explicit path. Two consequences worth recording. The
+suite is red in the shared checkout (`campaign_show_spec.rb`, 2 failures, on `donationStep` and
+`flash` props that Phase 6 adds and this session never touched); on `main` the same file is green,
+and none of Phase 8's files are loaded by the test environment at all. And this session created the
+`phase-8-deploy` branch in that shared checkout, which moved HEAD off `main` underneath the other
+session — see **Open items**.
+
+**What exists.** Five new files and one edited config, none of which the application loads at
+runtime in development or test.
+
+- **`Dockerfile`** — three stages over `ruby:4.0.6-slim-trixie`. A shared `base` carries the
+  runtime packages so the build and final stages cannot drift; `build` adds the compiler, the MySQL
+  headers and **Node**, because `vite_rails` hooks `vite:build` into `assets:precompile` (D-01) and
+  a Ruby-only build image fails there; the final stage copies the bundle and the built app and
+  nothing else. Node comes from the nodejs.org tarball rather than apt, pinned next to the version
+  CI uses, and switches on BuildKit's `TARGETARCH` so a native arm64 build still works for local
+  testing even though the deploy is pinned to amd64. The final image runs as uid 1000 and carries
+  `libmariadb3` — mysql2 links against it, and a final stage without it boots as far as the first
+  query and then dies with `cannot open shared object file`.
+- **`.dockerignore`** — excludes `config/master.key`, `node_modules`, `public/vite*`, `tmp/`,
+  `spec/`, `storage/*`, `log/*` and `.kamal/`. Two of those are load-bearing rather than
+  housekeeping and the file says so: the master key must not be baked into a layer of an image
+  published to a public Docker Hub repo, and `node_modules` / `public/vite` are *outputs* — leaving
+  a developer's arm64 `node_modules` in the context copies it into an amd64 image.
+- **`config/deploy.yml`** — web role, Sidekiq role, MySQL 8.4 and Redis 7 accessories, one storage
+  volume, `builder.arch: amd64`, proxy with `ssl: true` and a `/up` healthcheck. Host, DuckDNS
+  domain and Docker Hub username are read from the environment, so a fork deploys elsewhere without
+  editing the file.
+- **`.kamal/secrets`** — committed, and contains no values. Every line reads from the deploying
+  shell (`RAILS_MASTER_KEY`, `MYSQL_ROOT_PASSWORD`, `KAMAL_REGISTRY_PASSWORD`), and `DB_PASSWORD`
+  is derived from `MYSQL_ROOT_PASSWORD` because the app and the MySQL image name the same password
+  differently. `config/master.key` was confirmed untracked (`git ls-files` returns nothing) and
+  `.gitignore`'s `/config/*.key` covers it.
+- **`bin/docker-entrypoint`** — runs `db:prepare` and `db:seed` (D-12) for the web command only.
+- **`config/environments/production.rb`** — reviewed against what this app needs rather than
+  rewritten. Redis cache store and the Sidekiq queue adapter were already correct and live in
+  `config/application.rb`; `force_ssl`, `assume_ssl` and the local Active Storage service were
+  already right and are now commented with *why*. Changed: mailer delivery is switched off outright
+  (`perform_deliveries = false`, `raise_delivery_errors = false`) as a second line of defence
+  behind D-09's feature flag, and `default_url_options[:host]` reads `APP_HOST` instead of the
+  generated `example.com`.
+
+**Everything above was verified by running the real amd64 image locally, not by reading it.** The
+image was built with `docker buildx --platform linux/amd64`, confirmed `linux/amd64`, and run as
+both roles against throwaway `mysql:8.4` and `redis:7-alpine` containers on a shared volume — the
+same four-container shape `deploy.yml` describes. Results: the image contains no `config/
+master.key`, no `node_modules`, no `spec/`, no compiler and no Node; it runs as uid 1000; the
+entrypoint ran `db:prepare` and `db:seed` and Puma bound port 3000; `/up` returned 200; `/`
+redirected to `/en/ils/campaigns/orange-garden`; both locales rendered their own content
+(`הגן הכתום` with `180 ₪` symbol-last at the `he` URL); the Vite bundle and both cover images
+served real bytes (295,651 and 244,882) from the mounted volume. A donation created through
+`bin/rails runner` was picked up by the **live worker container** and moved `pending → paid` in
+266ms, after which the page reported `raised ₪250`, `donorCount 1` and one card. The web container
+was then destroyed and recreated against the same volumes — the donation survived, the cover images
+still served 200, and the counts were unchanged at `campaigns=1 contents=2 tiers=5 rates=4 blobs=2
+attachments=4`, matching Phase 1's verified seed state. `sidekiq-cron` registered
+`fetch_exchange_rates 17 * * * *`. Everything was torn down afterwards.
+
+**One real bug was found by doing that rather than by reasoning about it, and it is the kind that
+would have been miserable to debug on the host.** The first `deploy.yml` gave the storage volume to
+the web role only. The worker's log then showed `ActiveStorage::AnalyzeJob` downloading blob keys —
+Active Storage enqueues that job itself on every attach, so `db:seed` schedules four of them, and
+they run in the *Sidekiq* container. With no volume there, every one fails on the first deploy
+against an empty disk, in the retry set, looking like a database problem. Kamal 2 only accepts
+`volumes` at the root, which applies it to all roles, so the fix and the correct answer are the
+same line. `kamal config` also rejected the per-role form outright, which is how the constraint
+surfaced.
+
+**`docs/DEPLOY.md` is the runbook** — instance type and AMI (and why `t3.micro` OOMs), security
+group rules (and why 3306 and 6379 stay shut: both accessories publish to `127.0.0.1` only), the
+Docker install, DuckDNS setup including the EC2-restarts-change-your-IP trap, the seven environment
+variables, `kamal setup`, the smoke checklist, how to redeploy after Phases 5–7 land, and a
+troubleshooting table. It states one expected non-failure: the three body images served by
+`jgive.com` are D-10's stated exception, not a broken deploy.
+
+**D-12 gained a D-12a** recording what this session settled: why Sidekiq is a role and not an
+option, why all three volumes exist and why the storage one belongs to both roles, why the schema
+work is in the entrypoint rather than a Kamal hook, why the build architecture is stated, and — the
+one D-08 explicitly left open — that **`ALLOW_PAYMENT_OUTCOME_OVERRIDE` is `true` on this deploy**.
+That is a deliberate choice: with the flag off the `payment_outcome` param is ignored entirely and
+the failed branch of the payment simulation cannot be demonstrated at all, and the blast radius is
+one simulated charge on an app that processes no real money and holds no accounts (D-00).
+`DELIVER_DEDICATION_EMAILS` stays false.
+
+**No serializer, route or spec was changed.** The only application file this session touched is
+`config/environments/production.rb`, which the test environment never loads.
+
+**Deliberately not built (later phases own these):** nothing was added to the front end, the
+donation form or the write side, and no RTL or Hebrew layout work was done — the `he` page deploys
+LTR with English chrome, which is Phase 7's to fix and is stated as expected in the smoke
+checklist.
+
+**Open items.**
+
+- **This branch was created in a shared working directory while another session was mid-phase.**
+  `git checkout -b phase-8-deploy` moved HEAD off `main` underneath the Phase 6 session, and this
+  session also briefly checked `main` out and back (with the tree stashed and restored — nothing
+  was lost, and `git status` was identical afterwards). If the Phase 6 session commits without
+  noticing, its work lands on `phase-8-deploy`. Whoever reconciles these two branches should check
+  that first.
+- **Still outstanding from the handover, and now five phases old: nothing has been pushed and CI
+  has never run.** Phase 8 adds a `Dockerfile` the workflow does not build and does not otherwise
+  touch `.github/workflows/ci.yml`.
+
+---
+
+## Phase 8 — Deploy: live (complete)
+
+**It is up: <https://campaign-donation.duckdns.org>.** Deployed with `kamal setup` from commit
+`00804cf`, on an Ubuntu 26.04 amd64 EC2 box at `18.206.220.119`, image
+`jerems6/campaign-donation`. Five containers: `kamal-proxy`, `campaign-donation-web`,
+`campaign-donation-sidekiq`, `campaign-donation-mysql`, `campaign-donation-redis`.
+
+**Everything in `docs/DEPLOY.md` §7 was run against the live host and passed.**
+
+- `https://…/` → **302** to `/en/ils/campaigns/orange-garden`; `http://` → **301** to `https://`.
+- `/en/ils/…` **200**, "The Orange Garden", tier `₪180`, both cover images **200** with the right
+  byte counts (295,651 and 244,882) off the Kamal storage volume.
+- `/he/gbp/…` **200**, `הגן הכתום`, `contentLocale=he`, tier `38.22 £` against the authored
+  `180 ₪`, money symbol-last. Chrome is English and the layout is LTR — Phase 7's, and expected.
+- **TLS issued by Let's Encrypt** (`issuer=/C=US/O=Let's Encrypt/CN=YE1`,
+  `CN=campaign-donation.duckdns.org`, valid to 24 Oct 2026). `/up` **200**.
+- **A donation was created on the host and settled by the live Sidekiq worker** — `pending → paid`,
+  the page moved to `₪500 / 1 donor` with two cards, and the donations were destroyed afterwards.
+  Sidekiq finished at `RETRY=0 DEAD=0 PROCESSED=7 FAILED=0`, with
+  `CRON=["fetch_exchange_rates"]` registered.
+- **A second `kamal deploy` wiped nothing.** A marker donation and the seed counts were identical
+  before and after (`campaigns=1 contents=2 tiers=5 rates=4 blobs=2 attachments=4`), and the cover
+  images still served the same bytes. The database is now back to `donations=0`.
+
+**Three things this session got wrong and had to correct, all of them now in the runbook.**
+
+- **`kamal app exec` runs on every role unless given `-r`.** The "create one donation" step created
+  two — one from the web container, one from Sidekiq — and the page showed two cards for a
+  checklist that asked for one. All four `app exec` lines in §7 now carry `-r web`.
+- **`registry.username` was written as a secret lookup** (`- KAMAL_REGISTRY_USERNAME`). Kamal
+  resolves the list form through `.kamal/secrets`, so the first `kamal setup` died with
+  `Secret 'KAMAL_REGISTRY_USERNAME' not found`. It is a plain ERB value now — a Docker Hub username
+  is half the public image name, not a secret. Fixed in `00804cf`.
+- **The image size in §2 was wrong, twice.** `docker image ls` on the build machine reported
+  221 MB; on the host the same image occupies **868 MB**. The compressed manifest is not the
+  on-disk size, and the runbook now states the measured figures for all four images.
+
+**The instance is undersized, and this is the one thing left that needs an owner.** It is 1 GB RAM
+and a 6.7 GB root volume. Both were known before deploying and the maintainer chose to try it
+as-is, which was reasonable — but the outcome should be recorded rather than left to be
+rediscovered:
+
+- **Disk reached 99% (99 MB free) after the second deploy.** `docker system prune -af` reclaimed
+  **0 bytes**, because all four images are in use — 2.2 GB of images is the floor, not slack.
+  `apt-get clean` and a journal vacuum brought it to 303 MB free, which is a reprieve and not a
+  fix. **Growing the EBS volume to 20 GB is the fix**, and it is online and non-destructive:
+  modify the volume, then `sudo growpart /dev/nvme0n1 1 && sudo resize2fs /dev/root`.
+- **Memory is only viable because of swap.** A 1 GB swap file was added to the host before
+  deploying; the stack settles at ~585 MB resident plus **617 MB of swap in use**. Without it this
+  box would OOM. The swap file also costs 1 GB of the very root volume that is short.
+
+**Host preparation done by this session, beyond what the repo holds:** Docker 29.6.2 installed via
+`get.docker.com`, `ubuntu` added to the `docker` group, the 1 GB swap file created and added to
+`/etc/fstab`, and `mysql:8.4` / `redis:7-alpine` pre-pulled.
+
+**Two operational notes.** The security group is currently wider than it needs to be — it was
+opened up while diagnosing a lockout — and should be narrowed back to 22, 80 and 443. That is not
+currently exposing the database (both accessories publish to `127.0.0.1` only, verified) but it is
+a poor default to leave on a public-repo demo. And the web log carries a steady trickle of
+`ActionController::RoutingError` for `/.env`, `/console`, `/server-status` and similar: internet
+background scanning against a public IP, not a fault.
+
+**A Docker Hub personal access token had to be replaced.** The one in the build machine's
+credential store was expired and was being sent on every pull, which made even
+`docker pull alpine` fail with `incorrect username or password` — a misleading error, because the
+credentials were being *offered*, not required. `docker logout` restored anonymous pulls. That old
+token's value was read from the credential store while diagnosing and should be treated as
+disclosed; it has been replaced.
+
+**Branch state, and it needs untangling by hand.** Phase 6 was being built by a second session in
+the same checkout throughout, and it briefly committed onto `phase-8-deploy` (`0b372ef`) before
+re-doing the work cleanly on `phase-6-donation-form` (`2bccac9`). The two commits differ only by
+this phase's files, so nothing is lost either way. To stay out of that session's way, the live
+deploy was run from a **separate git worktree** on a branch named **`phase-8-deploy-live`**, which
+is `54bac59` plus the registry fix `00804cf` and this entry. **That branch is what is deployed and
+what should be merged**; `phase-8-deploy` in the main checkout is the tangled one.

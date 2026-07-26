@@ -1,0 +1,26 @@
+#!/bin/bash -e
+
+# Container entrypoint.
+#
+# D-12 requires the deploy to run `db:prepare` and `db:seed`, and this is where
+# they run rather than in a Kamal hook, for two reasons. It works on the *first*
+# deploy, when there is no previous container for `kamal app exec --reuse` to
+# attach to. And it runs before the web server accepts its first request, so the
+# proxy's /up healthcheck cannot pass against an app whose schema is not loaded.
+#
+# It is guarded to the **web** command on purpose. The Sidekiq role runs the
+# same image with a different command (see config/deploy.yml); two containers
+# racing to load the same schema is a way to discover MySQL's DDL locking, and
+# there is nothing a worker needs that the web container has not already done.
+#
+# Seeds are idempotent by construction (D-10, verified from an empty database),
+# so re-running them on every boot — including a rollback — adds nothing and
+# removes nothing. Donations made during a demo are untouched: the seed file
+# find-or-initialises on natural keys and never deletes.
+
+if [ "${1}" = "bundle" ] && [ "${3}" = "puma" ]; then
+  ./bin/rails db:prepare
+  ./bin/rails db:seed
+fi
+
+exec "${@}"
