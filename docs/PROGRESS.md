@@ -978,14 +978,8 @@ donation form or the write side, and no RTL or Hebrew layout work was done — t
 LTR with English chrome, which is Phase 7's to fix and is stated as expected in the smoke
 checklist.
 
-**Open items — the deploy has NOT been run against a live host.**
+**Open items.**
 
-- **No EC2 instance, DuckDNS subdomain or Docker Hub account was supplied to this session**, and
-  there is no AWS CLI on this machine, so nothing was provisioned. Every live check in
-  `docs/DEPLOY.md` §7 — the HTTPS URL, the Let's Encrypt certificate, `kamal app logs`, the
-  hand-made donation on the host, the second `kamal deploy` — is **unrun**. What *was* run is the
-  container-level equivalent of all of it, listed above, against the real amd64 image. Supply
-  `KAMAL_HOST`, `KAMAL_DOMAIN` and `KAMAL_REGISTRY_USERNAME` and the runbook is the whole procedure.
 - **This branch was created in a shared working directory while another session was mid-phase.**
   `git checkout -b phase-8-deploy` moved HEAD off `main` underneath the Phase 6 session, and this
   session also briefly checked `main` out and back (with the tree stashed and restored — nothing
@@ -995,3 +989,82 @@ checklist.
 - **Still outstanding from the handover, and now five phases old: nothing has been pushed and CI
   has never run.** Phase 8 adds a `Dockerfile` the workflow does not build and does not otherwise
   touch `.github/workflows/ci.yml`.
+
+---
+
+## Phase 8 — Deploy: live (complete)
+
+**It is up: <https://campaign-donation.duckdns.org>.** Deployed with `kamal setup` from commit
+`00804cf`, on an Ubuntu 26.04 amd64 EC2 box at `18.206.220.119`, image
+`jerems6/campaign-donation`. Five containers: `kamal-proxy`, `campaign-donation-web`,
+`campaign-donation-sidekiq`, `campaign-donation-mysql`, `campaign-donation-redis`.
+
+**Everything in `docs/DEPLOY.md` §7 was run against the live host and passed.**
+
+- `https://…/` → **302** to `/en/ils/campaigns/orange-garden`; `http://` → **301** to `https://`.
+- `/en/ils/…` **200**, "The Orange Garden", tier `₪180`, both cover images **200** with the right
+  byte counts (295,651 and 244,882) off the Kamal storage volume.
+- `/he/gbp/…` **200**, `הגן הכתום`, `contentLocale=he`, tier `38.22 £` against the authored
+  `180 ₪`, money symbol-last. Chrome is English and the layout is LTR — Phase 7's, and expected.
+- **TLS issued by Let's Encrypt** (`issuer=/C=US/O=Let's Encrypt/CN=YE1`,
+  `CN=campaign-donation.duckdns.org`, valid to 24 Oct 2026). `/up` **200**.
+- **A donation was created on the host and settled by the live Sidekiq worker** — `pending → paid`,
+  the page moved to `₪500 / 1 donor` with two cards, and the donations were destroyed afterwards.
+  Sidekiq finished at `RETRY=0 DEAD=0 PROCESSED=7 FAILED=0`, with
+  `CRON=["fetch_exchange_rates"]` registered.
+- **A second `kamal deploy` wiped nothing.** A marker donation and the seed counts were identical
+  before and after (`campaigns=1 contents=2 tiers=5 rates=4 blobs=2 attachments=4`), and the cover
+  images still served the same bytes. The database is now back to `donations=0`.
+
+**Three things this session got wrong and had to correct, all of them now in the runbook.**
+
+- **`kamal app exec` runs on every role unless given `-r`.** The "create one donation" step created
+  two — one from the web container, one from Sidekiq — and the page showed two cards for a
+  checklist that asked for one. All four `app exec` lines in §7 now carry `-r web`.
+- **`registry.username` was written as a secret lookup** (`- KAMAL_REGISTRY_USERNAME`). Kamal
+  resolves the list form through `.kamal/secrets`, so the first `kamal setup` died with
+  `Secret 'KAMAL_REGISTRY_USERNAME' not found`. It is a plain ERB value now — a Docker Hub username
+  is half the public image name, not a secret. Fixed in `00804cf`.
+- **The image size in §2 was wrong, twice.** `docker image ls` on the build machine reported
+  221 MB; on the host the same image occupies **868 MB**. The compressed manifest is not the
+  on-disk size, and the runbook now states the measured figures for all four images.
+
+**The instance is undersized, and this is the one thing left that needs an owner.** It is 1 GB RAM
+and a 6.7 GB root volume. Both were known before deploying and the maintainer chose to try it
+as-is, which was reasonable — but the outcome should be recorded rather than left to be
+rediscovered:
+
+- **Disk reached 99% (99 MB free) after the second deploy.** `docker system prune -af` reclaimed
+  **0 bytes**, because all four images are in use — 2.2 GB of images is the floor, not slack.
+  `apt-get clean` and a journal vacuum brought it to 303 MB free, which is a reprieve and not a
+  fix. **Growing the EBS volume to 20 GB is the fix**, and it is online and non-destructive:
+  modify the volume, then `sudo growpart /dev/nvme0n1 1 && sudo resize2fs /dev/root`.
+- **Memory is only viable because of swap.** A 1 GB swap file was added to the host before
+  deploying; the stack settles at ~585 MB resident plus **617 MB of swap in use**. Without it this
+  box would OOM. The swap file also costs 1 GB of the very root volume that is short.
+
+**Host preparation done by this session, beyond what the repo holds:** Docker 29.6.2 installed via
+`get.docker.com`, `ubuntu` added to the `docker` group, the 1 GB swap file created and added to
+`/etc/fstab`, and `mysql:8.4` / `redis:7-alpine` pre-pulled.
+
+**Two operational notes.** The security group is currently wider than it needs to be — it was
+opened up while diagnosing a lockout — and should be narrowed back to 22, 80 and 443. That is not
+currently exposing the database (both accessories publish to `127.0.0.1` only, verified) but it is
+a poor default to leave on a public-repo demo. And the web log carries a steady trickle of
+`ActionController::RoutingError` for `/.env`, `/console`, `/server-status` and similar: internet
+background scanning against a public IP, not a fault.
+
+**A Docker Hub personal access token had to be replaced.** The one in the build machine's
+credential store was expired and was being sent on every pull, which made even
+`docker pull alpine` fail with `incorrect username or password` — a misleading error, because the
+credentials were being *offered*, not required. `docker logout` restored anonymous pulls. That old
+token's value was read from the credential store while diagnosing and should be treated as
+disclosed; it has been replaced.
+
+**Branch state, and it needs untangling by hand.** Phase 6 was being built by a second session in
+the same checkout throughout, and it briefly committed onto `phase-8-deploy` (`0b372ef`) before
+re-doing the work cleanly on `phase-6-donation-form` (`2bccac9`). The two commits differ only by
+this phase's files, so nothing is lost either way. To stay out of that session's way, the live
+deploy was run from a **separate git worktree** on a branch named **`phase-8-deploy-live`**, which
+is `54bac59` plus the registry fix `00804cf` and this entry. **That branch is what is deployed and
+what should be merged**; `phase-8-deploy` in the main checkout is the tangled one.

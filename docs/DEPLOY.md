@@ -47,8 +47,8 @@ records outlive the bytes.
 |---|---|
 | AMI | `ubuntu-resolute-26.04-amd64-server-20260604` (D-12) |
 | Architecture | **amd64** — must match `builder.arch` in `config/deploy.yml` |
-| Instance type | `t3.small` minimum. `t3.micro` (1 GB) will OOM: MySQL 8.4 alone wants ~400 MB before Puma, Sidekiq and Redis. `t3.small` (2 GB) is comfortable |
-| Storage | 20 GB gp3. The image is ~1 GB and Kamal keeps previous versions for rollback |
+| Instance type | `t3.small` (2 GB) minimum. A 1 GB instance **does** run this stack, but only with a swap file: measured on the live box, the four containers settle at ~585 MB resident plus **617 MB of swap in use**, so a swapless 1 GB box is an OOM kill waiting for the first bit of traffic. If you are stuck on 1 GB, add swap before the first deploy: `sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`, then add it to `/etc/fstab` — and note that the swap file costs a further 1 GB of the root volume |
+| Storage | **20 GB gp3, and this is a hard floor rather than a recommendation.** Measured on the live box: `mysql:8.4` is 1.12 GB on disk, the app image 868 MB, `kamal-proxy` 151 MB and `redis:7-alpine` 58 MB — 2.2 GB of images before a single row is written, none of it reclaimable because all four are in use. Add Ubuntu, Docker itself and a swap file and an 8 GB root volume lands at **96–99% full after two deploys**, which is where MySQL starts failing writes. Kamal also keeps the previous app image for rollback, so budget another ~870 MB |
 | Key pair | an SSH key you hold; you will need it for every Kamal command |
 
 ### Security group
@@ -216,11 +216,16 @@ kamal app logs -r web | tail -30
 kamal app logs -r sidekiq | tail -30
 ```
 
+**Every `kamal app exec` below carries `-r web`, and leaving it off is a real mistake rather than
+a stylistic one.** Without a role filter Kamal runs the command on *every* role — so the "create one
+donation" step silently creates two, one from the web container and one from the Sidekiq container,
+and the page then shows two cards for a checklist that asked for one. Found by leaving it off.
+
 **6. A donation moves through the live worker.** There is no form yet (Phase 6), so create one by
 hand. Note `donor_phone` is required (D-06 step 2).
 
 ```bash
-kamal app exec --reuse "bin/rails runner '
+kamal app exec -r web --reuse "bin/rails runner '
   c = Campaign.find_by!(slug: \"orange-garden\")
   d = Donation.create!(campaign: c, amount_minor: 25_000, currency: \"ILS\",
         donor_email: \"smoke@example.com\", donor_first_name: \"Smoke\",
@@ -230,7 +235,7 @@ kamal app exec --reuse "bin/rails runner '
 
 sleep 10
 
-kamal app exec --reuse "bin/rails runner '
+kamal app exec -r web --reuse "bin/rails runner '
   d = Donation.find_by!(donor_email: \"smoke@example.com\")
   puts \"status=#{d.status}\"'"
 ```
@@ -239,7 +244,7 @@ kamal app exec --reuse "bin/rails runner '
 be on the page. Then remove it, so the demo starts from zero:
 
 ```bash
-kamal app exec --reuse "bin/rails runner '
+kamal app exec -r web --reuse "bin/rails runner '
   Donation.where(donor_email: \"smoke@example.com\").destroy_all
   puts \"remaining: #{Donation.count}\"'"
 ```
@@ -249,7 +254,7 @@ the cover images still serve:
 
 ```bash
 kamal deploy
-kamal app exec --reuse "bin/rails runner '
+kamal app exec -r web --reuse "bin/rails runner '
   puts \"campaigns=#{Campaign.count} contents=#{CampaignContent.count} \
 tiers=#{AmountTier.count} rates=#{ExchangeRate.count} \
 blobs=#{ActiveStorage::Blob.count} attachments=#{ActiveStorage::Attachment.count}\"'"
@@ -327,3 +332,5 @@ of the payment simulation cannot be shown at all, and the app touches no real mo
 | `libmariadb.so.3: cannot open shared object file` | the final image stage lost its runtime MySQL library. See the `Dockerfile` base stage |
 | Healthcheck fails but the app looks fine | `config.assume_ssl` is what stops `force_ssl` answering the proxy's plain-HTTP `/up` with a 301. Do not remove it |
 | Kamal deploys code you did not write | Kamal builds from the current **commit**, not the working tree. Commit first |
+| A checklist step creates two of everything | `kamal app exec` runs on **every** role unless you pass `-r web`. See §7 |
+| MySQL errors on write, deploys fail late | root volume full. `df -h /` — if it is above ~95%, grow the EBS volume and then `sudo growpart /dev/nvme0n1 1 && sudo resize2fs /dev/root`, both online and non-destructive. `docker system prune -af` reclaims nothing here: all four images are in use |
