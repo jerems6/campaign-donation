@@ -20,6 +20,7 @@ Progress: `[x] 0` `[ ] 1` `[ ] 2` `[ ] 3` `[ ] 4` `[ ] 5` `[ ] 6` `[ ] 7` `[ ] 8
 Ruby 4.0.6 via rbenv; `rails new` with MySQL; Vite + Vue 3 + TS + Inertia wired end to end;
 RSpec + factory_bot + shoulda-matchers + Capybara; Sidekiq + Redis; `compose.yaml` running
 MySQL and Redis locally; GitHub Actions running rspec; README with setup steps.
+Also installed here rather than in Phase 1: the Action Text and Active Storage migrations.
 
 **Done when:** `bin/dev` serves a Vue page rendered through Inertia, `rspec` is green,
 `sidekiq` boots and drains a no-op job.
@@ -33,10 +34,11 @@ system spec that loads the page and sees Vue-rendered text.
 
 All tables and models from `DECISIONS.md` D-02: `Campaign`, `CampaignContent`, `AmountTier`,
 `ExchangeRate`, `RecurringPlan`, `Donation`, `Dedication`. Enums, validations, associations,
-scopes (`paid`, `publicly_visible`). Action Text + Active Storage installed. Idempotent
-`db/seeds.rb` reproducing the Orange Garden campaign in EN and HE with its five tiers.
+scopes (`paid`, `publicly_visible`). Idempotent `db/seeds.rb` reproducing the Orange Garden
+campaign in EN and HE with its five tiers.
 
-**Depends on:** D-03 confirmed.
+**Depends on:** D-03 — confirmed 2026-07-26. Action Text and Active Storage were installed in
+Phase 0, so `has_rich_text` and `has_many_attached` are ready to use.
 **Done when:** `rails db:seed` twice in a row leaves exactly one campaign, fully populated.
 **Tests:** model specs (validations, enums, scopes, conditional dedication rules — e.g.
 `recipient_name` only meaningful for `memory`), factories for every model, a seeds spec.

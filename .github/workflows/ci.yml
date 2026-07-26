@@ -69,6 +69,9 @@ jobs:
       - name: Prepare database
         run: bin/rails db:prepare
 
+      - name: Build test assets
+        run: RAILS_ENV=test bundle exec rails vite:build
+
       # System specs drive headless Chrome, which is preinstalled on the
       # ubuntu-latest runner; selenium-webdriver resolves the driver itself.
       - name: Run specs

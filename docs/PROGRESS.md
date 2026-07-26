@@ -40,11 +40,12 @@ both overriding the Sidekiq/Redis defaults set in `config/application.rb`.
 props, one Capybara system spec asserting the Vue-rendered text, and two `NoopJob` specs.
 `yarn typecheck` and `yarn build` both pass.
 
-**What Phase 1 can rely on.** A booting app with a working DB connection and an empty
-`db/schema.rb`; run `bin/rails db:prepare` after adding migrations. Action Text and Active
-Storage gems are present in the Rails default stack but their **migrations have not been
-installed** — Phase 1 owns `bin/rails action_text:install` and `active_storage:install`, per its
-own scope line. There are no models, no factories and no seeds yet.
+**What Phase 1 can rely on.** A booting app with a working DB connection. Action Text and Active
+Storage are **installed and migrated** (pulled forward from Phase 1 at the maintainer's
+request), so `db/schema.rb` holds `action_text_rich_texts`, `active_storage_blobs`,
+`active_storage_attachments` and `active_storage_variant_records`, and `has_rich_text` /
+`has_many_attached` work out of the box for `CampaignContent`. Run `bin/rails db:prepare` after
+adding further migrations. There are no models, no factories and no seeds yet.
 
 **Deliberately not built (later phases own these):** any domain model or migration (Phase 1),
 currency handling (Phase 2), `ProcessDonationJob` and the payment-outcome config flag (Phase 3),
@@ -55,11 +56,19 @@ design tokens (Phase 5), Kamal and the Dockerfile (Phase 8).
 `app/frontend/pages/Placeholder.vue`, `NoopJob` and its spec. `InertiaController` is worth
 keeping — it is the installer's convention for `inertia_share`, and Phase 4 will want it.
 
-**Open items.**
-- **D-03 is still unconfirmed** and Phase 1 depends on it. The proposed reading — a
-  `RecurringPlan` holding the commitment, all N installments created `pending` up front, only
-  those with `scheduled_on <= Date.current` processed — needs a yes before Phase 1 writes the
-  schema.
-- `DECISIONS.md` and `PHASES.md` live at the repository root, but `PHASES.md` refers to
-  `docs/PROGRESS.md`. This file follows that instruction; move all three together if you would
-  rather they sit in one place.
+**Two gotchas for whoever works here next.**
+- `bin/rails action_text:install` re-invokes the `rspec:install` generator, which silently
+  **overwrites `spec/rails_helper.rb`** with the stock version — wiping the support glob,
+  `inertia_rails/rspec` and `infer_spec_type_from_file_location!`. It was restored from git
+  after the install. Check that file after running any generator that touches the test framework.
+- The Action Text install also added `trix` and `@rails/actiontext` to `package.json`. They are
+  deliberately **not imported** in `app/frontend/entrypoints/inertia.ts`: the Trix editor is
+  only needed for authoring rich text, and D-10 puts campaign authoring in `db/seeds.rb` with no
+  admin UI. Rendering seeded rich text needs no client JS. Import them only if an editor ever
+  appears.
+
+**Open items.** None blocking. D-03 was confirmed on 2026-07-26 and `docs/DECISIONS.md` now
+records it as settled: a `RecurringPlan` holds the commitment, all N installments are created
+`pending` up front with monthly `scheduled_on` dates, and the worker processes only those with
+`scheduled_on <= Date.current` — so a ₪180 × 36 plan adds ₪180 to the progress bar today, not
+₪6,480. Phase 1 is unblocked.

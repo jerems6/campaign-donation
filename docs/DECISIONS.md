@@ -100,23 +100,21 @@ Money is stored in **minor units** (agorot/cents) as integers. Never floats.
 
 ---
 
-## D-03 Recurring donations — CONFIRM BEFORE PHASE 1
+## D-03 Recurring donations — CONFIRMED 2026-07-26
 
 Requirement as given: *one donation = one record; unpaid is not counted; at the end we have up
 to 36 cards.*
 
-**Interpretation:** a `RecurringPlan` is the commitment; each monthly charge is its own
-`Donation` row. A 36-month plan therefore yields up to 36 cards over its life.
+**Model:** a `RecurringPlan` is the commitment; each monthly charge is its own `Donation` row.
+A 36-month plan therefore yields up to 36 cards over its life.
 
-**Proposed mechanics:** on submit, create the plan **and all N installments at once** as
-`pending`, with `scheduled_on` set monthly from today. The payment worker processes only
-installments where `scheduled_on <= Date.current` — i.e. installment #1 today. This needs no
-scheduler, demonstrates the 36-card behaviour, and is trivially testable with time travel.
+**Mechanics:** on submit, create the plan **and all N installments at once** as `pending`, with
+`scheduled_on` set monthly from today. The payment worker processes only installments where
+`scheduled_on <= Date.current` — i.e. installment #1 today. This needs no scheduler,
+demonstrates the 36-card behaviour, and is trivially testable with time travel.
 
 Progress bar, donor count and cards all count **paid donations only**. A 36-month ₪180 plan
 contributes ₪180 to the goal today, not ₪6,480.
-
-> Say yes to this or give the alternative before Phase 1 starts.
 
 ---
 

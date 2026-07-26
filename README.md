@@ -1,8 +1,8 @@
 # Campaign Donation
 
-A campaign donation page, built to the frozen decisions in [DECISIONS.md](DECISIONS.md) and
-delivered in the phases listed in [PHASES.md](PHASES.md). Progress notes live in
-[docs/PROGRESS.md](docs/PROGRESS.md).
+A campaign donation page, built to the frozen decisions in
+[docs/DECISIONS.md](docs/DECISIONS.md) and delivered in the phases listed in
+[docs/PHASES.md](docs/PHASES.md). Progress notes live in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 **Current state: Phase 0 (bootstrap).** The app boots and serves a single placeholder Vue page
 through Inertia. There are no domain models, no real controllers and no styling yet.
@@ -100,9 +100,9 @@ yarn build       # production Vite build into public/vite
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request: it boots MySQL
-and Redis service containers, type checks, builds the assets, and runs `bundle exec rspec`
-(request, job and Capybara system specs). Capybara screenshots are uploaded as an artifact when
-a run fails.
+and Redis service containers, type checks, builds the production and test asset bundles, and
+runs `bundle exec rspec` (request, job and Capybara system specs). Capybara screenshots are
+uploaded as an artifact when a run fails.
 
 ## Layout
 
