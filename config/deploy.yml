@@ -1,0 +1,190 @@
+# Kamal 2 deployment (DECISIONS.md D-12).
+#
+# One EC2 box running four containers: the web app, a Sidekiq worker, MySQL and
+# Redis. Everything below that is not obvious is commented, because the repo is
+# public and this file is part of what gets read.
+#
+# Host, domain and registry user are read from the environment so that a fork
+# does not have to edit this file to deploy somewhere else. `.kamal/secrets`
+# documents every variable; docs/DEPLOY.md is the runbook.
+
+service: campaign-donation
+
+image: <%= ENV.fetch("KAMAL_REGISTRY_USERNAME", "CHANGE_ME") %>/campaign-donation
+
+# ---------------------------------------------------------------------------
+# Roles — one image, two commands.
+# ---------------------------------------------------------------------------
+#
+# The Sidekiq role is not optional. `ProcessDonationJob` is what moves a
+# donation pending → paid (D-03/D-08), and only paid donations count toward the
+# progress bar, the donor count and the card list (D-13). Without a live worker
+# the demo accepts a donation and then shows nothing at all. The same worker
+# also runs sidekiq-cron, which drives FetchExchangeRatesJob from
+# config/schedule.yml (D-04) — that schedule is registered in
+# `Sidekiq.configure_server` only, so it exists in this role and nowhere else.
+servers:
+  web:
+    hosts:
+      - <%= ENV.fetch("KAMAL_HOST", "CHANGE_ME") %>
+
+  sidekiq:
+    hosts:
+      - <%= ENV.fetch("KAMAL_HOST", "CHANGE_ME") %>
+    cmd: bundle exec sidekiq -C config/sidekiq.yml
+    # No proxy: this role serves no HTTP and must not be routed to.
+    proxy: false
+
+# ---------------------------------------------------------------------------
+# Volumes — Active Storage's local disk.
+# ---------------------------------------------------------------------------
+#
+# Active Storage runs on the local disk service (config/storage.yml, D-10), and
+# the seeded cover images are attached blobs on it. Without this volume they
+# live inside the container and vanish on the next deploy, and the campaign page
+# serves broken images until somebody notices. `db:seed` does not repair it:
+# seeds key blobs on filename plus checksum and skip an image that is already
+# attached, so the *records* outlive the bytes.
+#
+# This is declared at the root rather than per role, which is Kamal 2's only
+# option — and here it is also the correct one. **Both roles need it.** That is
+# not obvious from the application code: nothing this app wrote enqueues a job
+# that touches a blob, but Active Storage enqueues `ActiveStorage::AnalyzeJob`
+# itself every time `db:seed` attaches an image, and that job runs in the
+# Sidekiq container. Give the volume to the web role alone and every analyse job
+# on the first deploy fails against an empty disk, in Sidekiq's retry set, where
+# it reads like a database problem. Found by running the real image as both
+# roles against one volume before deploying, not by reasoning about it.
+volumes:
+  - "campaign_donation_storage:/rails/storage"
+
+# ---------------------------------------------------------------------------
+# SSH.
+# ---------------------------------------------------------------------------
+#
+# Kamal defaults to root; the Ubuntu AMI ships `ubuntu` with sudo and no root
+# login. The user must be in the `docker` group (docs/DEPLOY.md §3) — Kamal
+# talks to the Docker socket over this connection and does not use sudo.
+ssh:
+  user: <%= ENV.fetch("KAMAL_SSH_USER", "ubuntu") %>
+
+# ---------------------------------------------------------------------------
+# Proxy and TLS.
+# ---------------------------------------------------------------------------
+#
+# kamal-proxy terminates TLS with a Let's Encrypt certificate for the DuckDNS
+# host, which is why `host` must resolve to this box before the first deploy.
+# The app sets `assume_ssl` and `force_ssl` in config/environments/production.rb;
+# `assume_ssl` is what stops the proxy's plain-HTTP healthcheck from being
+# answered with a 301 to https.
+proxy:
+  ssl: true
+  host: <%= ENV.fetch("KAMAL_DOMAIN", "CHANGE_ME") %>
+  app_port: 3000
+  healthcheck:
+    path: /up
+    interval: 3
+    timeout: 30
+
+# ---------------------------------------------------------------------------
+# Registry.
+# ---------------------------------------------------------------------------
+registry:
+  server: docker.io
+  username:
+    - KAMAL_REGISTRY_USERNAME
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+# ---------------------------------------------------------------------------
+# Builder.
+# ---------------------------------------------------------------------------
+#
+# **The architecture is stated, not inferred.** D-12 targets an amd64 EC2
+# instance and this is almost certainly being built on an arm64 Mac. Without
+# this line Docker builds for the builder's own platform, the push succeeds, and
+# the failure surfaces on the host as `exec /rails/bin/docker-entrypoint: exec
+# format error` — which reads like a broken entrypoint rather than a wrong CPU.
+builder:
+  arch: amd64
+
+# ---------------------------------------------------------------------------
+# Environment.
+# ---------------------------------------------------------------------------
+#
+# Both accessories run on this same box and are reached over Kamal's `kamal`
+# Docker network by container name — nothing is published to the host, so MySQL
+# and Redis are not reachable from the internet even though the security group
+# only has to open 22, 80 and 443.
+env:
+  clear:
+    RAILS_ENV: production
+    RAILS_LOG_LEVEL: info
+    WEB_CONCURRENCY: 1
+
+    # Only used for URLs in mailer templates (D-09). Nothing is delivered.
+    APP_HOST: <%= ENV.fetch("KAMAL_DOMAIN", "CHANGE_ME") %>
+
+    DB_HOST: campaign-donation-mysql
+    DB_PORT: 3306
+    DB_USERNAME: root
+    DB_NAME: campaign_donation_production
+
+    REDIS_URL: redis://campaign-donation-redis:6379/0
+
+    # D-08, decided for this deploy and recorded in D-12: the demo box honours
+    # `?payment_outcome=failed`. This is a deliberate choice, not a leftover
+    # development setting — a demo that can only ever succeed cannot show the
+    # failed branch of the payment simulation, and the flag's blast radius is
+    # exactly one simulated charge on an app that touches no real money (D-00).
+    ALLOW_PAYMENT_OUTCOME_OVERRIDE: true
+
+    # D-09: there is no mail provider and no phase owns one. The dedication
+    # mailer is built and enqueued, and stops before delivery.
+    DELIVER_DEDICATION_EMAILS: false
+  secret:
+    - RAILS_MASTER_KEY
+    - DB_PASSWORD
+
+# ---------------------------------------------------------------------------
+# Accessories — MySQL and Redis on the same box (D-12).
+# ---------------------------------------------------------------------------
+#
+# **Both carry a persistent volume, and on MySQL that is the difference between
+# a demo and a reset.** An accessory without one keeps its data inside the
+# container, so `kamal deploy` — or any accessory reboot — drops the database.
+# Seeds are idempotent so the campaign would come back; the donations somebody
+# made during the demo would not.
+accessories:
+  mysql:
+    image: mysql:8.4
+    host: <%= ENV.fetch("KAMAL_HOST", "CHANGE_ME") %>
+    port: "127.0.0.1:3306:3306"
+    env:
+      clear:
+        MYSQL_DATABASE: campaign_donation_production
+      secret:
+        - MYSQL_ROOT_PASSWORD
+    volumes:
+      - campaign_donation_mysql:/var/lib/mysql
+
+  redis:
+    image: redis:7-alpine
+    host: <%= ENV.fetch("KAMAL_HOST", "CHANGE_ME") %>
+    port: "127.0.0.1:6379:6379"
+    # Redis holds two things here: the Sidekiq queues and the Rails cache
+    # (D-01). Losing the queue loses pending charges, so it is persisted.
+    cmd: redis-server --appendonly yes
+    volumes:
+      - campaign_donation_redis:/data
+
+# ---------------------------------------------------------------------------
+# Convenience aliases.
+# ---------------------------------------------------------------------------
+aliases:
+  console: app exec --interactive --reuse "bin/rails console"
+  shell: app exec --interactive --reuse "bash"
+  logs: app logs -r web -f
+  worker-logs: app logs -r sidekiq -f
+  dbc: accessory exec mysql --interactive --reuse "mysql -uroot -p$MYSQL_ROOT_PASSWORD campaign_donation_production"
+  seed: app exec --reuse "bin/rails db:seed"

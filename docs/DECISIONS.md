@@ -375,6 +375,58 @@ files and dropping to the fallback stack is a one-file change.
 - Repo is **public** — no secrets committed. Kamal secrets via `.kamal/secrets` sourced from
   env, `master.key` never committed.
 
+### D-12a Settled while building the deploy — 2026-07-27 (Phase 8)
+
+`rails new` ran with `--skip-kamal --skip-docker`, so `Dockerfile`, `.dockerignore`,
+`config/deploy.yml`, `.kamal/secrets` and `bin/docker-entrypoint` are all written by hand. The
+runbook is `docs/DEPLOY.md`. What follows is the part that is decision rather than mechanics.
+
+**Sidekiq is a second role, not an option.** `ProcessDonationJob` is what moves a donation
+`pending → paid` (D-03, D-08) and only paid donations reach the progress bar, the donor count and
+the card list (D-13). A web-only deploy accepts a donation and then shows nothing, which reads as a
+broken page rather than a missing process. The role runs the same image with
+`bundle exec sidekiq`, and it is also the only place `sidekiq-cron` registers
+`FetchExchangeRatesJob` — `config/initializers/sidekiq.rb` installs the schedule in
+`Sidekiq.configure_server` alone (D-04).
+
+**Three volumes, and each one is the difference between a demo and a reset.** MySQL and Redis are
+accessories, and an accessory without a volume keeps its data inside its container: any redeploy
+drops it. Seeds are idempotent so the campaign returns; a donation made during a demo does not.
+The third is `storage/`. Active Storage is on the local disk service because D-10 requires
+application assets to be served locally, so the seeded cover images are bytes on that disk — and
+`db:seed` does **not** repair their loss, because seeds key blobs on filename plus checksum and
+skip an image that is already attached. The records outlive the bytes, and the page serves broken
+images. **The storage volume belongs to both roles**, which is not visible in this app's code:
+nothing written here enqueues a job that touches a blob, but Active Storage enqueues
+`ActiveStorage::AnalyzeJob` itself on every attach, and that job runs in the worker.
+
+**`db:prepare` and `db:seed` run from `bin/docker-entrypoint`, not from a Kamal hook**, and only
+for the web command. The entrypoint works on the first deploy, when there is no prior container
+for `kamal app exec --reuse` to attach to, and it completes before Puma binds its port, so the
+proxy's `/up` healthcheck cannot pass against an app whose schema is not loaded. Guarding it to the
+web command keeps two containers from racing to load one schema. Note `db:prepare` seeds a
+database it has just created, so a first boot seeds twice — which is exactly the idempotency D-10
+already requires and Phase 1 verified.
+
+**The build platform is stated, not inferred.** `builder.arch: amd64`. The build host is an arm64
+Mac and the target is amd64; without the line, build and push both succeed and the failure appears
+on the host as `exec format error`, which reads like a broken entrypoint rather than a wrong CPU.
+
+**`config.x.allow_payment_outcome_override` is TRUE on this deploy.** D-08 anticipated it and this
+records it as settled. The demo needs to be able to show the failed branch of the payment
+simulation, and `?payment_outcome=failed` is the only way to reach it; with the flag off the param
+is ignored entirely and every charge succeeds. The blast radius is one simulated charge on an app
+that processes no real money and holds no accounts (D-00). `config.x.deliver_dedication_emails`
+stays **false** — there is no mail provider and no phase owns one (D-09) — and
+`config/environments/production.rb` now also sets `action_mailer.perform_deliveries = false`, so
+turning delivery on is deliberately two changes rather than one.
+
+**Host, domain and registry user are read from the environment**, not written into
+`config/deploy.yml`. The repo is public and a fork should be able to deploy elsewhere without
+editing it. `.kamal/secrets` is committed and contains no values at all: every line reads from the
+deploying shell. It also derives `DB_PASSWORD` from `MYSQL_ROOT_PASSWORD`, because the app and the
+MySQL image name the same password differently and letting them drift is a silent outage.
+
 ---
 
 ## D-13 Read-side payload — DECIDED 2026-07-26 (Phase 4)

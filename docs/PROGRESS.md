@@ -867,3 +867,131 @@ ornaments would be worse than their absence.
 session: nothing has been pushed and CI has never run — five phases now, and the workflow has
 grown a font directory, five `.woff` binaries and 23 system specs since anyone last thought about
 it.
+
+---
+
+## Phase 8 — Deploy (build complete; live deploy not yet run)
+
+**Read this first, because two things about this session are not the usual shape.**
+
+**The kickoff prompt's premise was out of date.** It said Phases 5, 6 and 7 were not built and that
+the app was "the Phase 4 read side: a real campaign route serving an unstyled props-only Vue page".
+Phase 5 is in fact complete and merged (`e2f4bfa`, merge `950178b`), and `PHASES.md` line 14 already
+reads `[x] 5`. What gets deployed is therefore the styled campaign page — hero carousel, progress
+SVG, nav dropdown, tab strip and donation list — not a props dump. Nothing in this session's scope
+changed as a result: Phase 8 builds no front end either way.
+
+**A second Claude Code session was building Phase 6 in the same working directory at the same
+time.** Its work was present and uncommitted while this session ran: `app/controllers/
+donations_controller.rb`, `app/forms/donation_submission.rb`, `app/values/amount_input.rb`,
+`app/frontend/lib/amount.ts`, and edits to `campaigns_controller.rb`, `inertia_controller.rb`,
+`campaign_page_serializer.rb`, `routes.rb`, `strings.ts` and both locale files. **None of it is in
+this commit** — everything was staged by explicit path. Two consequences worth recording. The
+suite is red in the shared checkout (`campaign_show_spec.rb`, 2 failures, on `donationStep` and
+`flash` props that Phase 6 adds and this session never touched); on `main` the same file is green,
+and none of Phase 8's files are loaded by the test environment at all. And this session created the
+`phase-8-deploy` branch in that shared checkout, which moved HEAD off `main` underneath the other
+session — see **Open items**.
+
+**What exists.** Five new files and one edited config, none of which the application loads at
+runtime in development or test.
+
+- **`Dockerfile`** — three stages over `ruby:4.0.6-slim-trixie`. A shared `base` carries the
+  runtime packages so the build and final stages cannot drift; `build` adds the compiler, the MySQL
+  headers and **Node**, because `vite_rails` hooks `vite:build` into `assets:precompile` (D-01) and
+  a Ruby-only build image fails there; the final stage copies the bundle and the built app and
+  nothing else. Node comes from the nodejs.org tarball rather than apt, pinned next to the version
+  CI uses, and switches on BuildKit's `TARGETARCH` so a native arm64 build still works for local
+  testing even though the deploy is pinned to amd64. The final image runs as uid 1000 and carries
+  `libmariadb3` — mysql2 links against it, and a final stage without it boots as far as the first
+  query and then dies with `cannot open shared object file`.
+- **`.dockerignore`** — excludes `config/master.key`, `node_modules`, `public/vite*`, `tmp/`,
+  `spec/`, `storage/*`, `log/*` and `.kamal/`. Two of those are load-bearing rather than
+  housekeeping and the file says so: the master key must not be baked into a layer of an image
+  published to a public Docker Hub repo, and `node_modules` / `public/vite` are *outputs* — leaving
+  a developer's arm64 `node_modules` in the context copies it into an amd64 image.
+- **`config/deploy.yml`** — web role, Sidekiq role, MySQL 8.4 and Redis 7 accessories, one storage
+  volume, `builder.arch: amd64`, proxy with `ssl: true` and a `/up` healthcheck. Host, DuckDNS
+  domain and Docker Hub username are read from the environment, so a fork deploys elsewhere without
+  editing the file.
+- **`.kamal/secrets`** — committed, and contains no values. Every line reads from the deploying
+  shell (`RAILS_MASTER_KEY`, `MYSQL_ROOT_PASSWORD`, `KAMAL_REGISTRY_PASSWORD`), and `DB_PASSWORD`
+  is derived from `MYSQL_ROOT_PASSWORD` because the app and the MySQL image name the same password
+  differently. `config/master.key` was confirmed untracked (`git ls-files` returns nothing) and
+  `.gitignore`'s `/config/*.key` covers it.
+- **`bin/docker-entrypoint`** — runs `db:prepare` and `db:seed` (D-12) for the web command only.
+- **`config/environments/production.rb`** — reviewed against what this app needs rather than
+  rewritten. Redis cache store and the Sidekiq queue adapter were already correct and live in
+  `config/application.rb`; `force_ssl`, `assume_ssl` and the local Active Storage service were
+  already right and are now commented with *why*. Changed: mailer delivery is switched off outright
+  (`perform_deliveries = false`, `raise_delivery_errors = false`) as a second line of defence
+  behind D-09's feature flag, and `default_url_options[:host]` reads `APP_HOST` instead of the
+  generated `example.com`.
+
+**Everything above was verified by running the real amd64 image locally, not by reading it.** The
+image was built with `docker buildx --platform linux/amd64`, confirmed `linux/amd64`, and run as
+both roles against throwaway `mysql:8.4` and `redis:7-alpine` containers on a shared volume — the
+same four-container shape `deploy.yml` describes. Results: the image contains no `config/
+master.key`, no `node_modules`, no `spec/`, no compiler and no Node; it runs as uid 1000; the
+entrypoint ran `db:prepare` and `db:seed` and Puma bound port 3000; `/up` returned 200; `/`
+redirected to `/en/ils/campaigns/orange-garden`; both locales rendered their own content
+(`הגן הכתום` with `180 ₪` symbol-last at the `he` URL); the Vite bundle and both cover images
+served real bytes (295,651 and 244,882) from the mounted volume. A donation created through
+`bin/rails runner` was picked up by the **live worker container** and moved `pending → paid` in
+266ms, after which the page reported `raised ₪250`, `donorCount 1` and one card. The web container
+was then destroyed and recreated against the same volumes — the donation survived, the cover images
+still served 200, and the counts were unchanged at `campaigns=1 contents=2 tiers=5 rates=4 blobs=2
+attachments=4`, matching Phase 1's verified seed state. `sidekiq-cron` registered
+`fetch_exchange_rates 17 * * * *`. Everything was torn down afterwards.
+
+**One real bug was found by doing that rather than by reasoning about it, and it is the kind that
+would have been miserable to debug on the host.** The first `deploy.yml` gave the storage volume to
+the web role only. The worker's log then showed `ActiveStorage::AnalyzeJob` downloading blob keys —
+Active Storage enqueues that job itself on every attach, so `db:seed` schedules four of them, and
+they run in the *Sidekiq* container. With no volume there, every one fails on the first deploy
+against an empty disk, in the retry set, looking like a database problem. Kamal 2 only accepts
+`volumes` at the root, which applies it to all roles, so the fix and the correct answer are the
+same line. `kamal config` also rejected the per-role form outright, which is how the constraint
+surfaced.
+
+**`docs/DEPLOY.md` is the runbook** — instance type and AMI (and why `t3.micro` OOMs), security
+group rules (and why 3306 and 6379 stay shut: both accessories publish to `127.0.0.1` only), the
+Docker install, DuckDNS setup including the EC2-restarts-change-your-IP trap, the seven environment
+variables, `kamal setup`, the smoke checklist, how to redeploy after Phases 5–7 land, and a
+troubleshooting table. It states one expected non-failure: the three body images served by
+`jgive.com` are D-10's stated exception, not a broken deploy.
+
+**D-12 gained a D-12a** recording what this session settled: why Sidekiq is a role and not an
+option, why all three volumes exist and why the storage one belongs to both roles, why the schema
+work is in the entrypoint rather than a Kamal hook, why the build architecture is stated, and — the
+one D-08 explicitly left open — that **`ALLOW_PAYMENT_OUTCOME_OVERRIDE` is `true` on this deploy**.
+That is a deliberate choice: with the flag off the `payment_outcome` param is ignored entirely and
+the failed branch of the payment simulation cannot be demonstrated at all, and the blast radius is
+one simulated charge on an app that processes no real money and holds no accounts (D-00).
+`DELIVER_DEDICATION_EMAILS` stays false.
+
+**No serializer, route or spec was changed.** The only application file this session touched is
+`config/environments/production.rb`, which the test environment never loads.
+
+**Deliberately not built (later phases own these):** nothing was added to the front end, the
+donation form or the write side, and no RTL or Hebrew layout work was done — the `he` page deploys
+LTR with English chrome, which is Phase 7's to fix and is stated as expected in the smoke
+checklist.
+
+**Open items — the deploy has NOT been run against a live host.**
+
+- **No EC2 instance, DuckDNS subdomain or Docker Hub account was supplied to this session**, and
+  there is no AWS CLI on this machine, so nothing was provisioned. Every live check in
+  `docs/DEPLOY.md` §7 — the HTTPS URL, the Let's Encrypt certificate, `kamal app logs`, the
+  hand-made donation on the host, the second `kamal deploy` — is **unrun**. What *was* run is the
+  container-level equivalent of all of it, listed above, against the real amd64 image. Supply
+  `KAMAL_HOST`, `KAMAL_DOMAIN` and `KAMAL_REGISTRY_USERNAME` and the runbook is the whole procedure.
+- **This branch was created in a shared working directory while another session was mid-phase.**
+  `git checkout -b phase-8-deploy` moved HEAD off `main` underneath the Phase 6 session, and this
+  session also briefly checked `main` out and back (with the tree stashed and restored — nothing
+  was lost, and `git status` was identical afterwards). If the Phase 6 session commits without
+  noticing, its work lands on `phase-8-deploy`. Whoever reconciles these two branches should check
+  that first.
+- **Still outstanding from the handover, and now five phases old: nothing has been pushed and CI
+  has never run.** Phase 8 adds a `Dockerfile` the workflow does not build and does not otherwise
+  touch `.github/workflows/ci.yml`.

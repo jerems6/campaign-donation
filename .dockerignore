@@ -1,0 +1,50 @@
+# Files not copied into the Docker build context.
+#
+# Two entries here are load-bearing rather than housekeeping:
+#
+#   config/master.key — the repo is public (D-12) and the key is deliberately
+#   not in it. It also must not reach the image: RAILS_MASTER_KEY is passed as
+#   an environment secret by Kamal, so a key baked into a layer would be a
+#   second, unrotatable copy sitting inside a published Docker Hub image.
+#
+#   public/vite and node_modules — both are *outputs* of the build stage. Left
+#   in the context they would be copied in and then overwritten, and a stale
+#   arm64 node_modules from a developer's Mac would be copied into an amd64
+#   image before `yarn install` replaced it.
+
+# Git
+.git/
+.gitignore
+.github/
+
+# Secrets and local environment
+config/master.key
+config/credentials/*.key
+.env*
+.kamal/
+
+# Build outputs, regenerated inside the image
+node_modules/
+public/assets/
+public/vite*/
+tmp/
+!tmp/pids/.keep
+!tmp/storage/.keep
+
+# Runtime state that belongs to a machine, not to an image
+log/*
+!log/.keep
+storage/*
+!storage/.keep
+db/*.sqlite3*
+
+# Tests and local tooling — the image runs neither
+spec/
+compose.yaml
+Procfile.dev
+
+# Editor / OS noise
+.DS_Store
+*.swp
+.idea/
+.vscode/
