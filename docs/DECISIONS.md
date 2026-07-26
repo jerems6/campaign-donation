@@ -455,3 +455,101 @@ query or a render; these cost neither. They carry codes only — `["en", "he"]` 
 `["ILS", "USD", "CAD", "GBP"]` — because the language names and currency symbols the chips
 display are presentation, and the server already owns the one place a currency symbol is
 load-bearing: the `formatted` string on every amount.
+
+---
+
+## D-14 The write side — DECIDED 2026-07-27 (Phase 6)
+
+What D-06 left to the phase that built the form, recorded here because the next
+phases render it, translate it and deploy it.
+
+**The modal is routed, and the routes render the campaign page.** `/donate/amount`
+and `/donate/details` are `campaigns#show` with a `:step` segment, echoed back as
+a `donationStep` prop; the modal is an overlay on that page and not a page of its
+own. Giving it its own Inertia component would mean rebuilding the campaign
+behind it on every step change. Stepping is `router.get(..., { only:
+['donationStep'] })` — a partial reload of one string. What routing buys is not
+tidiness: the back button steps back, a reload reopens the modal where it was,
+and a validation failure has a URL for the server to redirect to.
+
+**Validation errors round-trip because nothing round-trips.** Every step
+navigation and the submit itself pass `preserveState`, so the modal is never
+remounted and `useForm` keeps the whole form — step 1 included — across a failed
+step 2. There is no second copy of the data on the server to lose. What the
+server owes is a 303 back to the step-2 URL and an errors hash keyed by the names
+the form renders, which is why `DonationSubmission` translates in both
+directions: `donor_email` in, `donor.email` out.
+
+**A submit is a plain visit, and must not carry `reset`.** D-13 says a new paid
+donation shifts the feed's offset pagination by one, so the pages a donor had
+already appended are stale the moment a submit succeeds. `reset: ['donations']`
+looks like the way to say that and is wrong: Inertia's client treats any visit
+carrying `only`, `except` or `reset` as a **partial reload** and sends the reset
+keys as the `only` list, so the redirect comes back with `donations` alone — no
+`flash`, no `donationStep`, and a modal that never closes. It is also
+unnecessary. `mergeProps` is applied only to a partial reload; on a full visit the
+incoming feed replaces the rendered one outright, which is the reset.
+
+**`flash` is a shared prop, and the notice says what actually happened.** A
+successful submit redirects to the campaign page, and the donation is
+deliberately not on it: the row is created `pending` and only the worker's
+transition puts it in the feed (D-03, D-08). The copy says "once the payment is
+confirmed" rather than "your donation is on the page". **It does not promise
+success**, and it cannot: settlement is asynchronous and there is no gateway
+(D-00). `config.x.allow_payment_outcome_override` is **off in production** — it
+is not set in `config/environments/production.rb` and defaults to false in
+`config/application.rb` — so nothing user-facing may depend on the
+`payment_outcome` param, and the form never sends one. A `failed` outcome is
+therefore an absence: the card never appears. Telling a donor about it at submit
+time would require a gateway this app does not have.
+
+**The amount crosses as a string and `AmountInput` is the only thing that parses
+it.** Integer arithmetic and a regular expression, no `to_f`, no `BigDecimal`, no
+rounding — because rounding is the behaviour that must not happen. `"180.005"` is
+not ₪180.01 and not ₪180; it is an amount this app cannot charge and the donor is
+asked again. `"1,800"` is refused because a comma is a thousands separator in `en`
+and a decimal separator in much of the world, and this app serves two locales and
+four currencies with no basis for guessing. Whitespace is trimmed, because a
+padded paste is not a different number. The client mirrors the same rules in
+`app/frontend/lib/amount.ts` to disable Continue, and the server's parse is the
+one that decides.
+
+**One narrow exception to D-13's "every amount is formatted on the server".** The
+recurring total — `× 12` → `Equals: ₪2,160` — updates as the donor types, and the
+server has never seen the number, so `lib/amount.ts` mirrors `Money#format` for
+that one string. The rules mirrored are the two the locale files state (symbol
+first in `en`, symbol last with a space in `he`) plus "no minor units when there
+are none". If the two ever diverge the server's is the true one: every figure
+that is stored, charged or reported comes from it.
+
+**`has_one :dedication` is declared `validate: true` on both owners.** `has_one`
+does not validate its target by default — only `has_many` does — so a donation
+built with an invalid dedication saved happily and dropped the dedication on the
+floor. That is precisely the combination that must not happen: the donor asked
+for a notification, the charge went through, and nothing was ever written to
+notify from (D-09).
+
+**One transaction, with `requires_new`.** The whole submission is a savepoint of
+its own, so a `Donation`'s `after_create_commit` cannot hand a row to
+`ProcessDonationJob` before the dedication exists — a fast worker would otherwise
+reach `paid` with nothing to notify from. `requires_new` because without it a
+raise unwinds to the caller without undoing anything an enclosing transaction had
+written, which is invisible in production and very visible under
+`use_transactional_fixtures`.
+
+**`config.i18n.fallbacks` is on in every environment, not only production.** Rails
+ships its own validation messages in `en` only (`rails-i18n` is not in the
+Gemfile), and this is the first phase that shows a validation message to a donor
+— on a `/he/` URL that printed I18n's "Translation missing. Options considered
+were: …" paragraph into the field. `config/locales/he.yml` now carries the
+messages this form can produce, marked for Phase 7 to review as the mailer copy
+was; the fallback makes the *next* missing key read as English rather than as an
+error report. Phase 7's i18n completeness spec is the thing that should catch a
+gap — a fallback hides it from the donor, not from the suite.
+
+**The form is `novalidate`.** The email and phone inputs keep their types so a
+phone offers the right keyboard, but the browser's own validation is off: it
+silently blocks the submit with a tooltip that varies by browser, and it would
+mean two validators disagreeing about the same field. The server is the only
+authority on whether a donation is valid.
+

@@ -50,6 +50,18 @@ module CampaignDonation
     config.i18n.available_locales = %i[en he]
     config.i18n.default_locale = :en
 
+    # Every environment, not just production (Phase 6). Rails ships its own
+    # validation messages in `en` only — `rails-i18n` is not in the Gemfile — and
+    # the donation form is the first thing in this app that shows a validation
+    # message to a donor. Without a fallback, a failure on a /he/ URL prints
+    # I18n's "Translation missing. Options considered were: …" paragraph into the
+    # field. config/locales/he.yml now carries the messages this form can
+    # actually produce; this makes the *next* missing key read as English rather
+    # than as an error report. Phase 7 owns the full Hebrew set and an i18n
+    # completeness spec, which is the thing that should catch a gap — a fallback
+    # hides it from the donor, not from the suite.
+    config.i18n.fallbacks = true
+
     # The exchange-rate provider (D-04). Frankfurter by default; held as config
     # so a deploy can point at a mirror, and so specs can stub a fixed host.
     config.x.exchange_rate_api_url =

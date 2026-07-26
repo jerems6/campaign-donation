@@ -33,6 +33,64 @@ he:
       message_heading: "הודעה מאת %{donor}:"
       closing: "תודה שאתם חלק מהקמפיין הזה."
 
+  # The donation form (D-06). As with the mailer above, Phase 7 owns the full
+  # Hebrew set and should review this wording along with everything else it
+  # translates. It is here rather than left to Phase 7 because a validation
+  # failure on a /he/ URL renders these strings today, and "translation missing"
+  # is a worse placeholder than a first draft.
+  donations:
+    fields:
+      purposeAmount: "סכום"
+      months: "מספר חודשים"
+      privacy: "פרטיות"
+      comment: "הערה"
+      currency: "מטבע"
+      donor:
+        email: "אימייל"
+        firstName: "שם פרטי"
+        lastName: "שם משפחה"
+        phone: "טלפון"
+      receipt:
+        name: "שם על הקבלה"
+        idNumber: "מספר זהות / ח\"פ"
+        foreignEntity: "תושב חוץ"
+      dedication:
+        dedicationType: "סוג ההקדשה"
+        name: "שם המוקדש"
+        recipientName: "שם הנמען"
+        email: "אימייל הנמען"
+        personalMessage: "הודעה אישית"
+    errors:
+      amount:
+        blank: "יש להזין סכום."
+        malformed: "יש להזין סכום בספרות, עם שתי ספרות עשרוניות לכל היותר — לדוגמה 180 או 180.50."
+        not_positive: "יש להזין סכום גדול מאפס."
+        too_large: "הסכום גבוה מדי."
+      months:
+        out_of_range: "יש לבחור בין %{min} ל-%{max} חודשים."
+      privacy:
+        invalid: "יש לבחור כיצד תוצג התרומה."
+    submitted: "תודה. התרומה שלך בעיבוד ותופיע ברשימת התרומות האחרונות לאחר אישור התשלום."
+
   errors:
     messages:
       no_exchange_rate: "אין שער חליפין זמין"
+
+      # Rails' own validation messages. `rails-i18n` is not in the Gemfile, so
+      # the framework ships `en` and nothing else, and Phase 6 is the first phase
+      # that shows a validation message to a donor — on a /he/ URL that meant the
+      # form printed I18n's "Translation missing" paragraph into the field. These
+      # are the validators the donation form can actually trigger; Phase 7 owns
+      # the full Hebrew set and should review this wording, as with the mailer
+      # copy above. `config.i18n.fallbacks` is on in every environment as the
+      # second line of defence, so a key added later without a Hebrew
+      # translation reads as English rather than as an error report.
+      blank: "לא יכול להיות ריק"
+      present: "חייב להיות ריק"
+      invalid: "אינו תקין"
+      inclusion: "אינו מופיע ברשימה"
+      taken: "כבר קיים"
+      not_a_number: "אינו מספר"
+      not_an_integer: "חייב להיות מספר שלם"
+      greater_than: "חייב להיות גדול מ-%{count}"
+      less_than_or_equal_to: "חייב להיות קטן מ-%{count} או שווה לו"

@@ -14,7 +14,12 @@ class RecurringPlan < ApplicationRecord
 
   belongs_to :campaign
   has_many :donations, dependent: :destroy
-  has_one :dedication, as: :dedicatable, dependent: :destroy
+  # `validate: true` because `has_one` does not validate its target by default —
+  # only `has_many` does. Without it a donation built with an invalid dedication
+  # saves happily and drops the dedication on the floor, which is precisely the
+  # combination that must not happen: the donor asked for a notification, the
+  # charge goes through, and nothing was ever written to notify from (D-09).
+  has_one :dedication, as: :dedicatable, dependent: :destroy, validate: true
 
   validates :months, numericality: { only_integer: true, in: MONTHS_RANGE }
   validates :amount_minor, numericality: { only_integer: true, greater_than: 0 }

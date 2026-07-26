@@ -18,6 +18,8 @@
  * heart marker and a custom property is how a per-campaign colour reaches a
  * scoped stylesheet without a prop chain.
  */
+import { ref } from 'vue'
+import { router } from '@inertiajs/vue3'
 import type { CampaignPageProps } from '@/types'
 import AppLayout from '@/layouts/AppLayout.vue'
 import HeroCarousel from '@/components/HeroCarousel.vue'
@@ -26,9 +28,32 @@ import DonateSection from '@/components/DonateSection.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import RichBody from '@/components/RichBody.vue'
 import DonationList from '@/components/DonationList.vue'
+import DonationModal from '@/components/DonationModal.vue'
+import { donatePath } from '@/lib/urls'
 import { t } from '@/lib/strings'
 
-defineProps<CampaignPageProps>()
+const props = defineProps<CampaignPageProps>()
+
+/**
+ * Opening the modal is a navigation to `/donate/amount` (D-06), asking for
+ * `donationStep` alone — a partial reload of one string, so nothing on the page
+ * behind the overlay is rebuilt.
+ *
+ * The clicked tier is held here rather than sent in the URL: it is a starting
+ * value for a field, not a fact about the page, and putting it in the path would
+ * make two URLs for the same step.
+ */
+const preselectAmount = ref<string | null>(null)
+
+function openDonationForm(amount: string | null) {
+  preselectAmount.value = amount
+
+  router.get(
+    donatePath(props.locale, props.currency, props.campaign.slug, 'amount'),
+    {},
+    { only: ['donationStep'], preserveState: true, preserveScroll: true },
+  )
+}
 </script>
 
 <template>
@@ -40,6 +65,15 @@ defineProps<CampaignPageProps>()
     :slug="campaign.slug"
   >
     <div class="cd-campaign" :style="{ '--cd-accent': campaign.accentColor }">
+      <!--
+        Shown after a successful submit, and worded to match what actually
+        happened: the donation exists as `pending` and is not in the feed below
+        until the worker settles it (D-03, D-08).
+      -->
+      <p v-if="flash?.notice" class="cd-campaign__flash" role="status" data-testid="flash-notice">
+        {{ flash.notice }}
+      </p>
+
       <HeroCarousel :images="campaign.coverImages" :locale="locale" :title="campaign.title" />
 
       <div class="cd-campaign__banner">
@@ -54,7 +88,7 @@ defineProps<CampaignPageProps>()
 
         <ProgressBlock :progress="progress" :locale="locale" />
 
-        <DonateSection :amount-tiers="amountTiers" :locale="locale" />
+        <DonateSection :amount-tiers="amountTiers" :locale="locale" @donate="openDonationForm" />
 
         <a
           v-if="campaign.videoUrl"
@@ -80,6 +114,23 @@ defineProps<CampaignPageProps>()
         </aside>
       </div>
     </div>
+
+    <!--
+      Outside `.cd-campaign` deliberately. That element carries `overflow-x:
+      clip` so the progress bar's 30px bleed does not widen the document, and a
+      `position: fixed` overlay nested inside a clipping ancestor is clipped by
+      it in some browsers. The modal belongs to the page, not to the column
+      layout, so hanging it off the layout slot costs nothing.
+    -->
+    <DonationModal
+      :step="donationStep"
+      :locale="locale"
+      :currency="currency"
+      :slug="campaign.slug"
+      :campaign-title="campaign.title"
+      :amount-tiers="amountTiers"
+      :preselect-amount="preselectAmount"
+    />
   </AppLayout>
 </template>
 
@@ -105,6 +156,18 @@ defineProps<CampaignPageProps>()
   max-width: var(--cd-page-width);
   margin: 0 auto;
   padding: 0 16px;
+}
+
+.cd-campaign__flash {
+  max-width: var(--cd-page-width);
+  margin: 16px auto 0;
+  padding: 12px 16px;
+  border: 1px solid var(--cd-green-mid);
+  border-radius: var(--cd-radius-tier);
+  background: var(--cd-green-bg);
+  color: var(--cd-green-dark);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .cd-campaign__banner {
