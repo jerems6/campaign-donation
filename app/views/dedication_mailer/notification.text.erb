@@ -1,0 +1,12 @@
+<%= @dedication.recipient_name.present? ? t(".greeting", recipient: @dedication.recipient_name) : t(".greeting_generic") %>
+
+<%= t(".lede.#{@dedication.dedication_type}",
+      donor: @donation.donor_full_name,
+      dedicatee: @dedication.dedicatee_name,
+      campaign: @campaign_title) %>
+<% if @dedication.personal_message.present? %>
+<%= t(".message_heading", donor: @donation.donor_full_name) %>
+
+<%= @dedication.personal_message %>
+<% end %>
+<%= t(".closing") %>

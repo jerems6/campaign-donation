@@ -39,6 +39,10 @@ Rails.application.configure do
   # Set localhost to be used by links generated in mailer templates.
   config.action_mailer.default_url_options = { host: "localhost", port: 3000 }
 
+  # D-08: `?payment_outcome=failed` is honoured here, so the failure path can be
+  # driven from the browser without a real gateway.
+  config.x.allow_payment_outcome_override = true
+
   # Print deprecation notices to the Rails logger.
   config.active_support.deprecation = :log
 

@@ -1,0 +1,15 @@
+<p><%= @dedication.recipient_name.present? ? t(".greeting", recipient: @dedication.recipient_name) : t(".greeting_generic") %></p>
+
+<p>
+  <%= t(".lede.#{@dedication.dedication_type}",
+        donor: @donation.donor_full_name,
+        dedicatee: @dedication.dedicatee_name,
+        campaign: @campaign_title) %>
+</p>
+
+<% if @dedication.personal_message.present? %>
+  <p><strong><%= t(".message_heading", donor: @donation.donor_full_name) %></strong></p>
+  <blockquote><%= @dedication.personal_message %></blockquote>
+<% end %>
+
+<p><%= t(".closing") %></p>

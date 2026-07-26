@@ -42,6 +42,22 @@ en:
       CAD: "C$"
       GBP: "£"
 
+  # The dedication notification (D-09). Never delivered while
+  # config.x.deliver_dedication_emails is false — the copy exists so the mailer
+  # is a real, renderable message rather than a stub.
+  dedication_mailer:
+    notification:
+      subject:
+        honor: "%{donor} made a donation in honour of %{dedicatee}"
+        memory: "%{donor} made a donation in memory of %{dedicatee}"
+      greeting: "Hello %{recipient},"
+      greeting_generic: "Hello,"
+      lede:
+        honor: "%{donor} has just donated to %{campaign} in honour of %{dedicatee}."
+        memory: "%{donor} has just donated to %{campaign} in memory of %{dedicatee}."
+      message_heading: "A message from %{donor}:"
+      closing: "Thank you for being part of this campaign."
+
   errors:
     messages:
       # Donation#snapshot_exchange_rate, when the currency has no rate on file.

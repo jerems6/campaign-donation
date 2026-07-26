@@ -16,6 +16,26 @@ module DonorDetails
     amount_only: "amount_only"          # amount, no name
   }.freeze
 
+  # Everything a recurring plan hands down to each of its installments (D-02).
+  #
+  # The list lives here, next to the fields themselves, so a donor field added
+  # later cannot be silently left off the copy — a spec asserts an installment
+  # matches its plan across exactly these attributes. The dedication is
+  # deliberately **not** in it: one commitment is one dedication record, read
+  # through the plan (D-02).
+  COPIED_ATTRIBUTES = %w[
+    donor_email
+    donor_first_name
+    donor_last_name
+    donor_phone
+    donor_receipt_name_differs
+    donor_receipt_name
+    donor_receipt_id_number
+    donor_receipt_foreign_entity
+    privacy
+    comment
+  ].freeze
+
   included do
     enum :privacy, PRIVACIES, validate: true
 
@@ -35,6 +55,11 @@ module DonorDetails
 
   def donor_full_name
     "#{donor_first_name} #{donor_last_name}".strip
+  end
+
+  # The donor block as a plain hash, ready to be written onto another record.
+  def donor_attributes
+    attributes.slice(*COPIED_ATTRIBUTES)
   end
 
   # D-07: what the serializer is allowed to expose. Masking itself is Phase 4's.

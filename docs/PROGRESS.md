@@ -294,3 +294,138 @@ should still delete them when it lands `ProcessDonationJob`.
 **Open items.** Phase 1's D-10 violation is untouched and still open: the three images inside the
 seeded rich bodies are hotlinked to jgive.com and need downloading into `db/seeds/images/`.
 Nothing in Phase 2 depends on it.
+
+---
+
+## Phase 3 — Payment simulation (complete)
+
+**What exists.** The whole of D-08 and the trigger half of D-09: status transitions on `Donation`,
+`ProcessDonationJob`, `PaymentOutcome`, recurring installment generation on `RecurringPlan`,
+`SendDedicationEmailJob` and `DedicationMailer` with its templates in both locales. No controller,
+no route, no UI — the seam Phase 6 will call is `RecurringPlan.create_with_installments!` for a
+recurring donation and plain `Donation.create!` for a one-time one, both with
+`requested_payment_outcome` set from the query param.
+
+**The state machine is three states and two one-way moves.** A donation is created `pending`;
+`#mark_paid!` and `#mark_failed!` are the only transitions, and both go through `#settle!`, which
+refuses anything that is not currently `pending` and anything that is not a settled status —
+`InvalidTransition`, not a silent no-op, because this is money. That guard is deliberately
+redundant with `retry: false`: even a job delivered twice settles a donation once, and therefore
+fires the D-09 notification once. New scopes `due(on = Date.current)` and `chargeable` (pending +
+due) sit next to the Phase 1 `paid` / `publicly_visible`.
+
+**`ProcessDonationJob` has `sidekiq_options retry: false`, and the specs prove it reaches Sidekiq
+rather than merely being declared.** Sidekiq's Active Job adapter merges a job class's
+`sidekiq_options` into the pushed payload (`Sidekiq::JobUtil#normalize_item`), so `"retry" =>
+false` is really in the hash Redis receives — see below for the test setup that reads it. The job
+takes a donation id and the raw `payment_outcome` param; it does nothing if the donation is gone,
+already settled, or **not yet due** (D-03: an installment dated three months out is not a failed
+charge, it is a charge whose month has not come).
+
+**The `payment_outcome` gate is one function, not a convention.** `PaymentOutcome.resolve`
+(`app/values/payment_outcome.rb`) is the only place that reads
+`config.x.allow_payment_outcome_override`, so callers may pass the raw, untrusted param straight
+through and "the param is ignored entirely when the flag is off" is a property of a single method.
+Anything unrecognised — `refunded`, `true`, an array — settles to `paid`; only a literal `failed`
+on a deployment that permits it fails. The flag defaults to **false** in
+`config/application.rb` (`ALLOW_PAYMENT_OUTCOME_OVERRIDE`), and `development.rb` and `test.rb`
+turn it on; Phase 8 sets the env var for the demo box. `config.x.deliver_dedication_emails`
+(`DELIVER_DEDICATION_EMAILS`) is false everywhere and follows the same shape.
+
+**Installment generation is explicit, not a callback.** `RecurringPlan.create_with_installments!`
+wraps `create!` plus `#generate_installments!` in one transaction, so a commitment can never exist
+without its months; `#generate_installments!` on its own is idempotent, so a retried submit cannot
+double a donor's commitment. It is *not* an `after_create` hook on purpose: a plan is a useful
+thing to build in isolation — the factories and half of Phase 1's specs do it — and a callback
+that quietly writes 36 rows every time one is constructed makes that impossible, besides breaking
+every existing spec that hand-builds an installment. Phase 6's controller must call the class
+method. `scheduled_on` is `advance(months: n)` off the **plan's start date, not off the previous
+installment**, so a plan started on the 31st lands on 28 February and returns to 31 March instead
+of drifting a few days earlier every year.
+
+**Installments inherit the donor block and the plan's price.** The copied attributes are listed
+once, as `DonorDetails::COPIED_ATTRIBUTES`, next to the fields themselves, and a spec asserts an
+installment matches its plan across the whole list — so a donor field added later cannot be
+silently left uncopied. The dedication is **not** copied (D-02): `Donation#owning_dedication`
+returns the donation's own dedication or, for an installment, reads through
+`recurring_plan.dedication`. The FX rate is looked up **once per plan** and written onto all N
+rows, which is exactly the `||=` seam Phase 2 left behind — `Donation#snapshot_exchange_rate` then
+derives each `amount_ils_minor` from the supplied rate and never touches the rate table. Note the
+plan itself has **no** fx column: with all N months created in the same instant the rows are the
+snapshot, and adding `amount_ils_minor` to a plan would invite exactly the "₪6,480 today" reading
+D-03 rules out.
+
+**D-09 fires on the transition, not on creation.** `after_update_commit` guarded by
+`saved_change_to_status == %w[pending paid]` — spelled out as a pair rather than asking `paid?`,
+so a row created `paid` (a fixture, a backfill) and a paid row re-saved for any other reason do
+not notify. `SendDedicationEmailJob` re-checks that the donation is paid, finds the dedication
+through `#owning_dedication`, and then **stops**: with `deliver_dedication_emails` off it logs the
+address it would have written to and returns without building a message. Unlike the payment worker
+it keeps Sidekiq's default retries — sending a notification twice is an annoyance, not a second
+charge.
+
+**A 36-month plan enqueues 36 notifications, and that is a decision, not an accident.** One
+commitment is one `Dedication` row, read once per paid month (D-02, D-09), so a donor who commits
+for three years has the recipient told thirty-six times. `spec/jobs/send_dedication_email_job_spec.rb`
+asserts the number explicitly alongside `Dedication.count == 1`. If that is ever the wrong answer,
+D-09 is the place it changes.
+
+**`DedicationMailer` is a real message, not a stub** — `notification.html.erb` and `.text.erb`,
+copy in `en.yml` **and** `he.yml` under `dedication_mailer:`, honour/memory subject and lede,
+`recipient_name` used for the greeting when the donor supplied one (memory only, D-06). Two things
+Phase 7 and Phase 4 should know. First, **it deliberately never states the amount**: a dedication
+notification does not need the sum, and leaving it out means D-07's privacy modes — which govern
+what a *card on the page* renders — never have to be reinterpreted for a private message the donor
+addressed themselves. Second, **it renders in `I18n.locale`, which for a job means the default
+locale**: nothing in the schema records which language the donor filled the form in. Phase 7 should
+decide whether that wants a column on the donation or a locale argument on the job, and should
+review the Hebrew copy along with everything else it translates.
+
+**Test setup later phases inherit.** `spec/support/sidekiq.rb` sets Sidekiq's global test mode to
+`:fake` (via `Sidekiq.testing!(:fake)` — `require "sidekiq/testing"` is deprecated in Sidekiq 8)
+and gives example groups a `:sidekiq` tag that swaps the Active Job adapter from `:test` to the
+real `:sidekiq` one for the duration. That matters: the `:test` adapter never builds a Sidekiq
+payload, so a spec running against it *cannot* tell whether `retry: false` reaches Redis or was
+quietly ignored. Tagged specs get `enqueued_sidekiq_jobs`, `enqueued_sidekiq_jobs_for(JobClass)`,
+`drain_sidekiq_jobs` and `clear_sidekiq_jobs`, which read the real pushed hash with the Active Job
+wrapper unpacked. Fake mode is set globally and **without a block** on purpose — the block form
+sets a thread-local mode that `Sidekiq::Testing.inline! { }` would then refuse to nest inside.
+`spec/support/config_helpers.rb` adds `with_x_config(...) { }`, which flips `config.x` values for a
+block and restores them, and is how the "override ignored when the flag is off" spec proves what
+happens on a deployment configured unlike the test one.
+
+**Current suite:** 302 examples, 0 failures. New: `spec/values/payment_outcome_spec.rb`,
+`spec/models/donation_transitions_spec.rb`, `spec/models/recurring_plan_installments_spec.rb`,
+`spec/jobs/process_donation_job_spec.rb`, `spec/jobs/send_dedication_email_job_spec.rb`,
+`spec/mailers/dedication_mailer_spec.rb`. Between them they cover both transitions and every
+refusal, the job enqueued on creation with the payload Sidekiq really pushes, the override honoured
+and the override ignored, `publicly_visible` excluding pending and failed *after* a charge, a
+36-month plan producing 36 pending rows and exactly one paid after processing today, time travel
+proving installment #12 stays pending the day before its due date and becomes a card on it, and the
+dedication job enqueued on `pending → paid` but not on creation, not on a paid-at-creation row, not
+on a re-save and not on a failed charge. New factory trait: `:recurring_plan, :with_installments`;
+the bare factory stays cheap on purpose. `yarn typecheck` and `yarn build` pass.
+
+**Verified live, not just in specs.** Against the compose MySQL and Redis in development: a
+36-month plan created 36 pending installments, a real `bundle exec sidekiq` worker drained all 37
+enqueued jobs, exactly installment #1 went `paid`, a one-time GBP donation submitted with
+`payment_outcome=failed` went `failed` (the flag is on in development), `publicly_visible` returned
+1, and the dedication job logged `delivery disabled; not sending … to recipient@example.com`.
+Nothing landed in the retry or dead sets. The test rows were destroyed afterwards, so the
+development database is back to its seeded state.
+
+**Scaffolding deleted:** `NoopJob` and `spec/jobs/noop_job_spec.rb` — `ProcessDonationJob`
+supersedes them. **Still here, as instructed:** `PagesController`, the `root` route and
+`Placeholder.vue`; Phase 4 owns replacing them.
+
+**Deliberately not built (later phases own these):** any controller, route or serializer, including
+the D-08 rule that only paid donations count toward progress and donor count on the page, and the
+D-07 masking (Phase 4); the form that supplies `requested_payment_outcome` (Phase 6); all UI
+(Phases 5–7); the demo box's `ALLOW_PAYMENT_OUTCOME_OVERRIDE=true` (Phase 8). There is also, by
+design, **no scheduler**: D-03 says installment #2 simply waits, and nothing in scope wakes it up.
+Phase 8's smoke checklist should charge a later installment by hand
+(`ProcessDonationJob.perform_later(id)`) if it wants to show a second card.
+
+**Open items.** Phase 1's D-10 violation is still open and untouched: the three images inside the
+seeded rich bodies are hotlinked to jgive.com and need downloading into `db/seeds/images/`. Nothing
+in Phase 3 depends on it.
