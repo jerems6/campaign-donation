@@ -1,0 +1,255 @@
+# DECISIONS.md
+
+Frozen decisions for the campaign donation page. **Every Claude Code session reads this file
+and `PHASES.md` before writing code.** If a decision here is wrong, change it here first — do
+not work around it in code.
+
+Reference application: `https://www.jgive.com/new/en/ils/donation-targets/159183`
+(reproduction authorised by JGive for this home assignment; assets may be reused).
+
+---
+
+## D-00 Scope
+
+**In scope:** campaign page (Project Info + Recent donations only), donation form, language
+EN/HE, currencies ILS/USD/CAD/GBP, one-time + recurring 2–36 months, dedications, three
+privacy modes, simulated payment worker, deployment.
+
+**Out of scope:** real payment processing and payment-method selection, user accounts / login /
+admin, Leaderboard / Teams / Non-Profit Info / Updates tabs, "Join as Participant", Round-up
+(Igul Letova), tax receipts, share buttons, search, cart, production hardening.
+
+---
+
+## D-01 Stack
+
+| Concern | Decision |
+|---|---|
+| Ruby | 4.0.6 via rbenv (`.ruby-version`) |
+| Rails | pin `~> 8.1.0` — Rails 8.0 predates Ruby 4.0 |
+| DB | MySQL 8 |
+| Front end | Vue 3 + TypeScript, built with Vite (`vite_rails`), yarn |
+| Page transport | Inertia.js (`inertia_rails`) |
+| Jobs | Sidekiq on Redis, `retry: false` on the payment worker |
+| Cache | Redis as `config.cache_store` — no bespoke caching layer |
+| Rich text | Action Text; images via Active Storage |
+| Tests | RSpec (model / request / system), factory_bot, shoulda-matchers, Capybara + headless Chrome. Vitest **not** used — Vue is covered by system specs |
+| Deploy | Kamal 2 → single EC2 box, MySQL + Redis as Kamal accessories |
+
+---
+
+## D-02 Domain model
+
+```
+Campaign
+  goal_ils_minor        integer   (goal is ILS-only)
+  slug
+  accent_color          (campaign-customisable, e.g. the orange heart marker)
+  has_many :campaign_contents   # one per locale
+  has_many :amount_tiers        # ordered
+  has_many :donations
+  has_many :recurring_plans
+
+CampaignContent          # locale-scoped, unique on [campaign_id, locale]
+  locale                 en | he
+  title, subtitle
+  body                   Action Text rich text (headings, lists, images, quotes)
+  video_url
+  has_many_attached :cover_images
+
+AmountTier               # per campaign, ordered; drives the form preset buttons
+  amount_ils_minor
+  label_en, label_he     # "Plant a Tree of Life" / "Plant Two Trees"
+  position
+
+ExchangeRate
+  currency               ILS | USD | CAD | GBP
+  rate_to_ils            decimal
+  fetched_at
+
+RecurringPlan            # only for recurring donations
+  campaign
+  months                 2..36
+  amount_minor, currency
+  donor + privacy + comment + dedication  (see below)
+  has_many :donations
+
+Donation
+  campaign
+  recurring_plan         nullable — nil means one-time
+  installment_number     nullable
+  scheduled_on           date
+  amount_minor, currency
+  fx_rate_to_ils         snapshot at creation
+  amount_ils_minor       snapshot at creation
+  status                 pending | paid | failed
+  comment                text, untranslated
+  privacy                public_donation | name_only | amount_only
+  donor_*                see D-06
+  has_one :dedication
+
+Dedication
+  dedication_type        honor | memory
+  dedicatee_name         required
+  recipient_name         optional, memory only
+  recipient_email        required
+  personal_message       optional
+```
+
+Money is stored in **minor units** (agorot/cents) as integers. Never floats.
+
+---
+
+## D-03 Recurring donations — CONFIRM BEFORE PHASE 1
+
+Requirement as given: *one donation = one record; unpaid is not counted; at the end we have up
+to 36 cards.*
+
+**Interpretation:** a `RecurringPlan` is the commitment; each monthly charge is its own
+`Donation` row. A 36-month plan therefore yields up to 36 cards over its life.
+
+**Proposed mechanics:** on submit, create the plan **and all N installments at once** as
+`pending`, with `scheduled_on` set monthly from today. The payment worker processes only
+installments where `scheduled_on <= Date.current` — i.e. installment #1 today. This needs no
+scheduler, demonstrates the 36-card behaviour, and is trivially testable with time travel.
+
+Progress bar, donor count and cards all count **paid donations only**. A 36-month ₪180 plan
+contributes ₪180 to the goal today, not ₪6,480.
+
+> Say yes to this or give the alternative before Phase 1 starts.
+
+---
+
+## D-04 Currency
+
+- Four currencies: `ILS`, `USD`, `CAD`, `GBP`. ILS is the base.
+- Rates live in a **seeded `exchange_rates` table**, refreshed periodically from an external
+  API by `FetchExchangeRatesJob` (Sidekiq + sidekiq-cron). Provider is a config value; the
+  seeded rates are the fallback so the app works with no network.
+- On donation creation, snapshot `fx_rate_to_ils` and `amount_ils_minor` onto the row. Later
+  rate changes never alter historical donations.
+- **Favourite currency** (nav bar) only changes what the donor is charged in and the form
+  defaults. It does **not** restate other people's donations.
+- Donation cards always show the **original currency**, plus an ILS approximation when the
+  original was not ILS — regardless of the viewer's favourite currency.
+- Goal and progress bar are always ILS.
+
+---
+
+## D-05 Localisation
+
+- Locales `en`, `he`. Locale and currency are **URL path segments**, matching jgive:
+  `/:locale/:currency/campaigns/:slug`.
+- **Full RTL** for Hebrew: `dir="rtl"`, mirrored layout, Hebrew numerals/date formatting.
+- Campaign bodies are **separate rich texts per locale** (`CampaignContent`), not machine
+  translation.
+- Donor comments are stored and displayed as written — never translated.
+- Language and currency are both settable from the nav bar dropdown (one control, as jgive
+  does) and the currency also from the donation form.
+
+---
+
+## D-06 Donation form
+
+Two steps, matching jgive's routed modal.
+
+**Step 1 — `/donate/amount`.** Field names below are jgive's own, kept for fidelity:
+
+| Field | Notes |
+|---|---|
+| `recurring` | radio `false` / `true` — One time / Recurring donation |
+| `currency` | ILS / USD / CAD / GBP |
+| `purposeAmount` | radio over the campaign's `AmountTier`s, plus `Other` (free amount) |
+| period | recurring only — 2..36 months, shows `× ₪amount` → `Equals: ₪total` |
+| comment | behind a "Write a comment" checkbox |
+| `dedication.hasDedication` | checkbox reveals the block |
+| `dedication.dedicationType` | `honor` / `memory` — **required** |
+| `dedication.name` | Dedicatee's Name — **required** |
+| `dedication.recipientName` | **only rendered for `memory`**, optional |
+| `dedication.email` | Recipient's Email — **required** |
+| `dedication.personalMessage` | optional |
+| `privacy` | see D-07 |
+
+**Step 2 — donor details.** Email, first name, last name, phone. Plus a checkbox:
+*"I want a different name and ID number to appear on the receipt (for cases in which the
+donation is funded by an individual or organization other than the logged-in donor)"* which
+reveals name / company name, ID / company ID, and a foreign-entity checkbox.
+
+**Payment-method selection is out of scope.** Submitting step 2 creates the `pending`
+donation and enqueues the worker.
+
+---
+
+## D-07 Privacy — verified against the live form
+
+Exactly three options, no anonymous mode, no placeholder name:
+
+| Value | jgive label | Card renders |
+|---|---|---|
+| `public_donation` (default) | Public donation | name + amount |
+| `name_only` | Name only | name, no amount |
+| `amount_only` | Donation amount only | amount, no name |
+
+Masking is applied **server-side in the serializer**. A hidden name must never reach the
+browser payload. Comment and timestamp render in all three modes.
+
+---
+
+## D-08 Payment simulation
+
+- `ProcessDonationJob`, `sidekiq_options retry: false`.
+- `pending → paid` by default; `pending → failed` when the test override says so.
+- **Failure is triggered by a query param** on the donate request, e.g.
+  `?payment_outcome=failed`. Honoured **only** when `Rails.application.config.x.allow_payment_outcome_override`
+  is true (dev/test, and enabled on the demo deploy). Ignored otherwise.
+- Only `paid` donations appear on the campaign page and count toward progress and donor count.
+
+---
+
+## D-09 Dedication emails
+
+No delivery. Build `DedicationMailer` with the templates and a `SendDedicationEmailJob` that
+is enqueued but **no-ops behind a feature flag** (`config.x.deliver_dedication_emails = false`).
+Specs assert the job is enqueued, not that mail was sent.
+
+---
+
+## D-10 Campaign authoring
+
+No admin, no login. Campaigns are created by `db/seeds.rb`, which reproduces the Orange Garden
+campaign: goal ₪5,000,000, EN + HE title / subtitle / body / cover images / video link, and the
+five amount tiers (₪180, ₪260, ₪360, ₪1,800, ₪5,000) with their EN and HE labels.
+
+Seeds must be idempotent — re-runnable without duplicating.
+
+---
+
+## D-11 Design tokens — extracted from the live site
+
+```
+Font           Simona (300/400/500/800/900); Masada 800 for display
+Brand magenta  #C300F4   links, active tab, tier text
+Donate button  #D426FF   bg, white text, radius 24px, 15px/500
+Green dark     #008043   raised amount (65px/700), donor count
+Green mid      #14AE5C   percent funded + goal value (26px/700)
+Body text      rgba(0,0,0,0.87) on #FFFFFF, 16px
+Tier button    1px solid #E0E0E0, radius 5px, white bg, magenta text
+Campaign title 32px/700
+Section head   18px/700
+Tabs           14px/500 — active #C300F4 w/ underline, inactive #000000
+```
+
+Progress bar: dark-green fill on a grey track, with a campaign-coloured heart marker at the
+fill head (orange here — this is the per-campaign `accent_color`).
+
+---
+
+## D-12 Deployment
+
+- Target: EC2, `ubuntu-resolute-26.04-amd64-server-20260604` (amd64).
+- Kamal 2. MySQL and Redis run as Kamal accessories on the **same box**.
+- Docker must be installed on the host; Kamal handles the rest.
+- Domain: DuckDNS. TLS via Kamal's built-in proxy (Let's Encrypt).
+- Deploy runs `db:seed` so the demo campaign exists.
+- Repo is **public** — no secrets committed. Kamal secrets via `.kamal/secrets` sourced from
+  env, `master.key` never committed.
