@@ -589,3 +589,102 @@ ready-to-use seed-cleanup prompt is in `docs/HANDOVER.md` §7. Nothing in Phase 
 and the specs use factory bodies, so the suite is unaffected either way. Also still outstanding
 from the handover: nothing has been pushed and CI has never run — the workflow does build test
 assets before `rspec`, so the new system spec should be fine, but that is unverified.
+
+---
+
+## Phase 4 — review corrections (complete)
+
+Four changes on top of the Phase 4 commit, from review. Suite is **373 examples, 0 failures**;
+`yarn typecheck` and `yarn build` pass.
+
+**D-04 now records what Phase 3 built.** A recurring plan is priced once: the rate is looked up at
+plan creation and written onto every installment, so month 30 credits the progress bar at the rate
+the donor committed at. It was implemented, and in `PROGRESS.md`, but missing from the decision
+doc. The entry also records why the plan itself has no FX column — with all N months created in the
+same instant the rows *are* the snapshot, and an `amount_ils_minor` on the plan would invite the
+"₪6,480 today" reading D-03 rules out.
+
+**Props are lazy now, which is what makes "Show more" cheap.** `campaign`, `progress`,
+`amountTiers` and `donations` are lambdas; `locale` and `currency` stay plain strings.
+`InertiaRails::PropsResolver` calls a prop only if the request asks for it, so a partial reload of
+`donations` no longer re-renders the Action Text body, re-runs the progress aggregates or re-prices
+every tier through the rate table just to return one more page of cards. The resolved payload is
+byte-identical: `have_exact_props` passes unchanged, which was the point of asserting it that way.
+
+**One trap here, and it is not obvious.** `InertiaRails::PropEvaluator` resolves a Proc with
+`controller.instance_exec(&prop)`, so inside a prop lambda `self` is the **controller**, not the
+serializer — a bare `-> { amount_tiers }` raises `NameError` on `CampaignsController`. Captured
+locals survive `instance_exec`; the receiver does not. `CampaignPageSerializer#to_h` therefore
+captures `serializer = self` and each lambda goes through it, which is also why the four
+`*_props` methods are public. Anything Phase 5 or 6 adds to this payload has to do the same.
+
+**A second consequence, now recorded in D-13: no prop may depend on another having been
+evaluated.** With eager props that was accidentally safe; with lazy ones a partial reload can
+resolve `donations` and nothing else.
+
+**Partial reloads needed a test helper, because the gem's does not work for this.**
+`inertia_reload_only` sends no `X-Inertia-Version`, and `InertiaRails::Middleware` answers a
+versioned GET whose version does not match with a **409** and an `X-Inertia-Location` — correct
+behaviour, but it means the shipped helper cannot exercise a *successful* partial reload. It also
+repeats `request.fullpath`, so it cannot ask for page 2. `spec/support/inertia_helpers.rb` adds
+`inertia_partial_get(path, only:, component:, params:)`, which sends the configured version and
+takes a path. Phase 5 will want it for the real "Show more".
+
+**Both flagged code comments turned out to be true, and both are now specced rather than trusted.**
+`Donation.publicly_visible` already had the `id: :desc` tie-break, and `DonorDetails` already
+normalises `donor_email` with `strip.downcase` on write. The comments were rewritten to name where
+the behaviour actually lives and to stop overclaiming: the feed's comment now says what the
+tie-break does and does *not* buy — a donation reaching `paid` between two page requests still
+shifts the window by one, which is inherent to offset pagination and the right trade for a recent-
+donations feed. New examples pin both: donations created with a **deliberately identical
+`created_at`** page without repeating or skipping (that is the case the tie-break exists for, and
+the earlier boundary spec only passed because distinct microsecond timestamps hid it), and three
+donations submitted as `Dana@Example.com`, `  dana@example.com  ` and `DANA@EXAMPLE.COM` count as
+one donor. That last one matters because Phase 6 submits the field as free text.
+
+**Preloading cut the page from 17 queries to 11, and found two things on the way.**
+
+- **`Campaign#content_for` was throwing the preload away.** It used `find_by`, which issues a
+  query even against an already-loaded association, so every preloaded content row, rich text,
+  attachment and blob was re-fetched one query at a time — including a separate `SELECT` per
+  cover-image blob. It now uses `detect`, which reads the loaded records and, when nothing is
+  loaded, costs one query for at most two rows. This is the load-bearing piece of the whole
+  preload; if it ever goes back to `find_by`, the N+1 returns silently.
+- **`ProgressSerializer` was running the same `SUM` twice**, because `to_h` and `percent` each
+  called `raised`. Memoised.
+
+**And one correction to the review instruction itself: `embeds_attachments: :blob` is deliberately
+*not* in the preload.** It looks like the fix for a body full of images — it is what
+`with_all_rich_text` preloads — but it does not help, and it is worth knowing why before someone
+adds it back. Rendering an embed never goes through the `embeds` association: Action Text resolves
+each `<action-text-attachment sgid="…">` through `ActionText::Attachable.from_attachable_sgid`,
+which is a `GlobalID::Locator.locate_signed`, i.e. a fresh `find` per node. Rails has no identity
+map, so the preloaded blob is not the object the locator hands back. Measured by counting SQL:
+including it added two queries (the embed attachments, and their blobs in one `IN`) and removed
+none of the three per-embed lookups. The preload keeps `campaign_contents`, `rich_text_body` and
+the `cover_images` attachment/blob chain, all of which measurably work.
+
+**Three query-count specs guard this**, using a new `queries_issued` helper in
+`spec/support/query_counting.rb`. They assert relative counts, not absolute ones, so they do not
+churn when an unrelated query is added: four cover images cost no more queries than one, and a body
+with three embedded images costs exactly two more than one. That last is a **characterisation
+test** — it pins a known limitation rather than a guarantee, and it is written to fail if anyone
+changes the situation in either direction. If a later phase caches the rendered body (the obvious
+fix, and the reason D-01 puts Redis behind `config.cache_store`), that spec should start failing,
+and that is the signal to update it, not to delete it.
+
+**Verified live** against compose MySQL/Redis with the real seeded campaign, in both locales: `en`
+and `he` each render their own title, subtitle, body and tier labels, cover images serve from
+`/rails/active_storage/…`, and money formats symbol-first in `en` and symbol-last in `he`. A full
+load returns all seven prop keys; a partial reload with `X-Inertia-Partial-Data: donations`
+returns **200 with exactly `errors` and `donations`**. The check created no rows — the development
+database is still at its seeded state.
+
+**D-10 is still open, and this session did not close it.** The instruction to clear the
+open-violation note assumed the seed cleanup ("part A") had landed; it has not — its text was not
+in the prompt, and `db/seeds.rb` still carries five `<img>` tags hotlinked to `jgive.com` across
+the two locales. The live check above confirms it directly: the cover images are local, but every
+image *inside* the rich bodies still resolves to an external host, so the deployed page depends on
+JGive continuing to serve them. The ready-to-use prompt is in `docs/HANDOVER.md` §7. Nothing in
+this session depends on it — the specs use factory bodies — but the body-embed query spec above was
+written with it in mind, because those bodies carry three images each.

@@ -54,6 +54,34 @@ RSpec.describe "Campaign donations feed" do
     expect((first_page + second_page).uniq.size).to eq(per_page + 3)
   end
 
+  # `created_at` is not unique — a recurring plan writes all N installments in one
+  # transaction — so the tie-break on `Donation.publicly_visible` is what makes
+  # OFFSET pagination safe. Without it these two examples are the ones that break.
+  it "orders deterministically when timestamps collide" do
+    stamp = 1.hour.ago
+    donations = create_list(:donation, 4, :paid, campaign: campaign, created_at: stamp)
+
+    get "/en/ils/campaigns/orange-garden"
+
+    expect(inertia.props[:donations]["items"].map { |item| item["id"] }).to eq(
+      donations.map(&:id).sort.reverse
+    )
+  end
+
+  it "does not repeat or skip across a page boundary when timestamps collide" do
+    stamp = 1.hour.ago
+    create_list(:donation, per_page + 3, :paid, campaign: campaign, created_at: stamp)
+
+    get "/en/ils/campaigns/orange-garden"
+    first_page = inertia.props[:donations]["items"].map { |item| item["id"] }
+
+    get "/en/ils/campaigns/orange-garden", params: { page: 2 }
+    second_page = inertia.props[:donations]["items"].map { |item| item["id"] }
+
+    expect(first_page & second_page).to be_empty
+    expect((first_page + second_page).uniq.size).to eq(per_page + 3)
+  end
+
   it "orders newest first" do
     older = create(:donation, :paid, campaign: campaign, created_at: 2.days.ago)
     newer = create(:donation, :paid, campaign: campaign, created_at: 1.hour.ago)

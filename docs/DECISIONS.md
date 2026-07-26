@@ -142,6 +142,14 @@ contributes ₪180 to the goal today, not ₪6,480.
   seeded rates are the fallback so the app works with no network.
 - On donation creation, snapshot `fx_rate_to_ils` and `amount_ils_minor` onto the row. Later
   rate changes never alter historical donations.
+- **A recurring plan is priced once.** The rate is looked up at plan creation and written onto
+  every one of its installments, so month 30 credits the progress bar at the rate the donor
+  committed at, not at that month's rate. The alternative — letting each installment snapshot its
+  own rate when it is created — is the same number today, because D-03 creates all N rows in the
+  same instant, and a different one the moment generation ever moves. This way the plan's price is
+  a single fact. The plan itself has no FX column: with all N months on file the rows *are* the
+  snapshot, and an `amount_ils_minor` on the plan would invite exactly the "₪6,480 today" reading
+  D-03 rules out.
 - **Favourite currency** (nav bar) only changes what the donor is charged in and the form
   defaults. It does **not** restate other people's donations.
 - Donation cards always show the **original currency**, plus an ILS approximation when the
@@ -327,3 +335,11 @@ and a cached 301 would outlive a change to the default campaign or the currency 
 **A campaign with no content in the requested locale falls back to the default locale's** and
 reports which locale was actually rendered as `contentLocale`. Only a campaign with no content in
 any locale is a 404.
+
+**The four expensive props are resolved lazily.** `campaign`, `progress`, `amountTiers` and
+`donations` are lambdas, so a partial reload — which is what "Show more" sends — builds only the
+prop it asked for and does not pay for the Action Text render, the progress aggregates or the tier
+conversions. `locale` and `currency` stay plain values. This changes *when* a prop is built, never
+what it contains, and the payload is asserted identical either way. Two consequences for later
+phases: **no prop may depend on another having been evaluated**, and anything added to this
+payload that costs a query or a render belongs in a lambda too.

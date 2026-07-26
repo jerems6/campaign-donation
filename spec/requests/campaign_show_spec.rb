@@ -82,6 +82,58 @@ RSpec.describe "Campaign page" do
     )
   end
 
+  # The four expensive props are lambdas, so Inertia builds only what the request
+  # asks for. "Show more" is a partial reload of `donations` alone, and it must
+  # not pay for the Action Text render, the two progress aggregates or the tier
+  # conversions to get one more page of cards.
+  describe "a partial reload" do
+    before { create(:donation, :paid, campaign: campaign) }
+
+    it "returns only the requested prop" do
+      inertia_partial_get("/en/ils/campaigns/orange-garden",
+                          only: :donations, component: "Campaigns/Show")
+
+      expect(response).to have_http_status(:ok)
+      # `errors` survives everything — it is an AlwaysProp
+      # (config.always_include_errors_hash).
+      expect(inertia.props.keys).to match_array(%w[errors donations])
+      expect(inertia.props[:donations]["totalCount"]).to eq(1)
+    end
+
+    it "does not build the props it was not asked for" do
+      # Constructing any of these would mean the lambda ran — the whole point of
+      # C.1 is that it does not.
+      expect(CampaignSerializer).not_to receive(:new)
+      expect(ProgressSerializer).not_to receive(:new)
+      expect(AmountTierSerializer).not_to receive(:new)
+
+      inertia_partial_get("/en/ils/campaigns/orange-garden",
+                          only: :donations, component: "Campaigns/Show")
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "still paginates, so Show more can ask for the next page" do
+      create_list(:donation, CampaignsController::DONATIONS_PER_PAGE, :paid, campaign: campaign)
+
+      inertia_partial_get("/en/ils/campaigns/orange-garden",
+                          only: :donations, component: "Campaigns/Show", params: { page: 2 })
+
+      feed = inertia.props[:donations]
+      expect(feed["page"]).to eq(2)
+      expect(feed["items"].size).to eq(1)
+      expect(feed["nextPage"]).to be_nil
+    end
+
+    it "builds every prop on a full page load" do
+      get "/en/ils/campaigns/orange-garden"
+
+      expect(inertia.props.keys).to match_array(
+        %w[errors locale currency campaign progress amountTiers donations]
+      )
+    end
+  end
+
   describe "the locale segment" do
     it "renders the Hebrew content, labels and number formatting for he" do
       get "/he/ils/campaigns/orange-garden"
@@ -198,6 +250,70 @@ RSpec.describe "Campaign page" do
           expect(inertia).to have_props(locale: locale, currency: currency)
         end
       end
+    end
+  end
+
+  # The controller preloads `campaign_contents` with their rich text, the rich
+  # text's embeds and the cover-image attachments and blobs. These two guard the
+  # preload by the only measure that matters: adding images must not add queries.
+  #
+  # `Campaign#content_for` is the load-bearing piece and it is easy to break —
+  # it uses `detect` rather than `find_by` precisely because `find_by` issues a
+  # query even against a loaded association, which silently discards the whole
+  # preloaded chain and reintroduces a per-blob lookup.
+  describe "the preloaded content chain" do
+    def attach_images(content, count)
+      count.times do |index|
+        content.cover_images.attach(
+          io: StringIO.new("image-#{index}"), filename: "cover-#{index}.jpg",
+          content_type: "image/jpeg", identify: false
+        )
+      end
+    end
+
+    it "issues no more queries for four cover images than for one" do
+      attach_images(english, 1)
+      baseline = queries_issued { get "/en/ils/campaigns/orange-garden" }
+
+      attach_images(english, 3)
+      grown = queries_issued { get "/en/ils/campaigns/orange-garden" }
+
+      expect(inertia.props[:campaign]["coverImages"].size).to eq(4)
+      expect(grown.size).to eq(baseline.size)
+    end
+
+    # This one pins a **known limitation**, not a guarantee, and it is written to
+    # fail if anyone changes the situation in either direction.
+    #
+    # An image embedded in a rich body costs exactly one query to render, because
+    # Action Text resolves `<action-text-attachment sgid="…">` through
+    # `GlobalID::Locator.locate_signed` rather than through the `embeds`
+    # association — so no `includes` can flatten it (see CampaignsController#campaign).
+    # It matters here because D-10 requires the seeded bodies to hold local
+    # attachments, and those bodies carry three images each.
+    #
+    # If a later phase caches the rendered body — the obvious fix, and the reason
+    # D-01 puts Redis behind `config.cache_store` — this example should start
+    # failing, and that is the signal to update it.
+    it "costs exactly one extra query per image embedded in the body" do
+      body_with_embeds = lambda do |count|
+        Array.new(count) do |index|
+          blob = ActiveStorage::Blob.create_and_upload!(
+            io: StringIO.new("embed-#{index}-#{SecureRandom.hex(4)}"),
+            filename: "embed-#{index}.jpg", content_type: "image/jpeg", identify: false
+          )
+          %(<action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>)
+        end.join
+      end
+
+      english.update!(body: "<p>One</p>#{body_with_embeds.call(1)}")
+      baseline = queries_issued { get "/en/ils/campaigns/orange-garden" }
+
+      english.update!(body: "<p>Three</p>#{body_with_embeds.call(3)}")
+      grown = queries_issued { get "/en/ils/campaigns/orange-garden" }
+
+      expect(inertia.props[:campaign]["body"].scan("<figure").size).to eq(3)
+      expect(grown.size - baseline.size).to eq(2)
     end
   end
 

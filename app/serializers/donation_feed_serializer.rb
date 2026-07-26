@@ -6,11 +6,24 @@
 # The scope is `publicly_visible`, so only **paid** donations are ever in it
 # (D-03, D-08): a pending charge and a failed one are both invisible, and a
 # 36-month plan contributes one card per month that has actually been paid, not
-# 36 today. Ordering is newest first and tie-broken by id, so a page boundary
-# cannot show the same donation twice or skip one.
+# 36 today.
+#
+# **The ordering lives on the scope, not here.** `Donation.publicly_visible` is
+# `paid.order(created_at: :desc, id: :desc)`, and that second term is what makes
+# OFFSET pagination safe: `created_at` alone is not unique — a recurring plan
+# writes all N installments in one transaction, and MySQL's `datetime(6)` will
+# happily give two of them the same microsecond — so without the id tie-break
+# two rows could swap places between the page 1 and page 2 queries and one of
+# them would be served twice while the other was skipped. With it the ordering is
+# total, because id is unique.
+#
+# What that does *not* promise: a donation reaching `paid` **between** the two
+# requests still shifts the window by one, which is inherent to offset
+# pagination. For a recent-donations feed that is the right trade — the
+# alternative is a cursor, and the page needs a total count anyway.
 #
 # Pagination is hand-rolled rather than pulled from a gem: it is two integers and
-# a `LIMIT`, and the page needs a total count anyway for "Show more".
+# a `LIMIT`, and that total count is needed for "Show more" regardless.
 class DonationFeedSerializer
   attr_reader :campaign, :locale, :page, :per_page
 

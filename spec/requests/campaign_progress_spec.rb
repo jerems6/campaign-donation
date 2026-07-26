@@ -80,6 +80,20 @@ RSpec.describe "Campaign progress" do
     expect(progress["donorCount"]).to eq(2)
   end
 
+  # Phase 6 submits donor_email as free text, so the same person will arrive
+  # cased and spaced differently on different visits. DonorDetails normalises on
+  # write; if that ever goes, this campaign reports three donors instead of one.
+  it "counts one donor across differently-cased and padded email submissions" do
+    create(:donation, :paid, campaign: campaign, donor_email: "Dana@Example.com")
+    create(:donation, :paid, campaign: campaign, donor_email: "  dana@example.com  ")
+    create(:donation, :paid, campaign: campaign, donor_email: "DANA@EXAMPLE.COM")
+
+    get "/en/ils/campaigns/orange-garden"
+
+    expect(campaign.donations.paid.count).to eq(3)
+    expect(progress["donorCount"]).to eq(1)
+  end
+
   it "rounds percent down, so an all-but-funded campaign never reports 100%" do
     create(:donation, :paid, :snapshotted, campaign: campaign, amount_minor: 99_999)
 

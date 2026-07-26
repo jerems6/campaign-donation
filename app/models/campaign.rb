@@ -19,7 +19,14 @@ class Campaign < ApplicationRecord
   # /:locale/:currency/campaigns/:slug (D-05) — Phase 4 builds the route.
   def to_param = slug
 
+  # `detect`, not `find_by`. `find_by` always issues a query, even when the
+  # association is already loaded — so on the campaign page, where the controller
+  # preloads `campaign_contents` with their rich text, embeds and cover-image
+  # blobs, a `find_by` here would throw all of that away and re-fetch the chain
+  # one query at a time. `detect` reads the loaded records; when nothing is
+  # loaded it costs one query for at most two rows, which is cheaper than the
+  # targeted lookup it replaces anyway.
   def content_for(locale)
-    campaign_contents.find_by(locale: locale.to_s)
+    campaign_contents.detect { |content| content.locale == locale.to_s }
   end
 end

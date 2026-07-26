@@ -50,8 +50,34 @@ class CampaignsController < InertiaController
 
   private
 
+  # Everything CampaignSerializer and AmountTierSerializer touch, in one go:
+  # `campaign_contents` alone still leaves a query for the rich text, another for
+  # the `cover_images` attachments and another for their blobs. Measured, this
+  # takes a page with two locales and two cover images from 17 queries to 11, and
+  # holds the count flat as cover images are added.
+  #
+  # **`embeds_attachments` is deliberately not in this list**, which is worth
+  # explaining because `with_all_rich_text` — the idiom that preloads it — looks
+  # like exactly the fix for a body full of images. It is not, here. Rendering an
+  # embed does not go through the `embeds` association at all: Action Text
+  # resolves each `<action-text-attachment sgid="…">` through
+  # `ActionText::Attachable.from_attachable_sgid`, which is a
+  # `GlobalID::Locator.locate_signed` — a fresh `find` per node. Rails has no
+  # identity map, so a preloaded blob is not the blob the locator returns.
+  # Preloading them therefore costs two extra queries (the embed attachments, and
+  # their blobs) and saves none. Verified by counting SQL, not assumed; the
+  # measurement is pinned in spec/requests/campaign_show_spec.rb.
+  #
+  # Both locales are loaded, not just the requested one: there are at most two
+  # rows, and loading one means the D-05 fallback to the default locale would
+  # cost a second query exactly when the page is already in an unusual state.
   def campaign
-    @campaign ||= Campaign.includes(:amount_tiers).find_by!(slug: params[:slug])
+    @campaign ||= Campaign
+                  .includes(
+                    :amount_tiers,
+                    campaign_contents: [ :rich_text_body, { cover_images_attachments: :blob } ]
+                  )
+                  .find_by!(slug: params[:slug])
   end
 
   # D-10 seeds exactly one campaign, so "the first one" is the seeded one. A
