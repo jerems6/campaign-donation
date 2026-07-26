@@ -89,6 +89,7 @@ Donation
   has_one :dedication
 
 Dedication
+  dedicatable            polymorphic — a Donation or a RecurringPlan
   dedication_type        honor | memory
   dedicatee_name         required
   recipient_name         optional, memory only
@@ -97,6 +98,20 @@ Dedication
 ```
 
 Money is stored in **minor units** (agorot/cents) as integers. Never floats.
+
+**Dedications are polymorphic and never copied.** One `Dedication` belongs to one owner —
+either a `Donation` (one-time) or a `RecurringPlan` (recurring) — enforced by a unique index on
+`[dedicatable_type, dedicatable_id]`. A recurring donation's dedication lives on the **plan**:
+its installments do **not** each get a copy, and anything that needs the dedication for an
+installment reads it through `donation.recurring_plan.dedication`. One commitment is one
+dedication, so the D-09 dedication email is sent once per plan, not once per month.
+
+**Donor fields are denormalised onto both `Donation` and `RecurringPlan`** — email, first and
+last name, phone, the receipt block, plus `privacy` and `comment`. This duplication is
+deliberate: a donation card must render from its own row, so the read side never has to load a
+plan to find out who gave and how they want to be shown. It also means an installment is a
+faithful record of what the donor supplied at submit time, even if the plan is later edited.
+Recurring installments therefore **copy the donor fields** but **not the dedication**.
 
 ---
 
@@ -220,6 +235,13 @@ five amount tiers (₪180, ₪260, ₪360, ₪1,800, ₪5,000) with their EN and
 
 Seeds must be idempotent — re-runnable without duplicating.
 
+**Seed assets.** Campaign images live in `db/seeds/images/` and are committed to the repo. Seeds
+key a blob on **filename plus checksum**: an unchanged file reuses its blob, so re-seeding is a
+no-op; a file replaced on disk purges the stale blob and its attachments so the new bytes reach
+the app. Every image the campaign renders — cover images **and every image inside a rich body** —
+must be a **local Active Storage attachment**. No external hosts: a body must never `<img src>`
+another site, so the page cannot break because someone else stopped serving a file.
+
 ---
 
 ## D-11 Design tokens — extracted from the live site
@@ -238,7 +260,8 @@ Tabs           14px/500 — active #C300F4 w/ underline, inactive #000000
 ```
 
 Progress bar: dark-green fill on a grey track, with a campaign-coloured heart marker at the
-fill head (orange here — this is the per-campaign `accent_color`).
+fill head (orange here — this is the per-campaign `accent_color`). For the Orange Garden
+campaign `accent_color` is **`#F5811F`**, set by `db/seeds.rb`.
 
 ---
 

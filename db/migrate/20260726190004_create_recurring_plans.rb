@@ -2,8 +2,9 @@
 
 # RecurringPlan — the donor's commitment for a 2..36 month recurring donation
 # (D-02, D-03). The plan itself is never charged: each monthly charge is its own
-# Donation row, created up front as `pending`. The plan carries the donor
-# details, privacy choice, comment and dedication that every installment copies.
+# Donation row, created up front as `pending`. Donor details, privacy and the
+# comment are copied onto every installment so a card renders without loading
+# the plan; the dedication is not copied — it stays here (D-02).
 class CreateRecurringPlans < ActiveRecord::Migration[8.1]
   def change
     create_table :recurring_plans do |t|

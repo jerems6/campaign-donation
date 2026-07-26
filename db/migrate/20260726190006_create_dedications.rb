@@ -3,8 +3,8 @@
 # Dedication — "in honour of" / "in memory of" (D-02, D-06).
 #
 # Polymorphic because D-02 hangs a dedication off both a Donation (one-time)
-# and a RecurringPlan (the commitment, which then copies it onto each
-# installment). One dedication per owner, enforced by the unique index.
+# and a RecurringPlan (the commitment). One dedication per owner, enforced by
+# the unique index — a plan's installments never carry a copy of their own.
 class CreateDedications < ActiveRecord::Migration[8.1]
   def change
     create_table :dedications do |t|

@@ -103,9 +103,12 @@ donation row renders without loading anything else.
 
 `Dedication` is **polymorphic** (`dedicatable`), because D-02 hangs one off both a `Donation` and
 a `RecurringPlan`; a unique index enforces one per owner and `dedicatable_type` is restricted to
-those two classes. `recipient_name` is rejected outright on an `honor` dedication — the form does
-not render the field for it (D-06) — and a blank submitted value normalises to `nil` instead of
-failing.
+those two classes. D-02 now records the rule explicitly: a recurring dedication stays on the plan
+and is **never copied onto the installments**, so Phase 3's generator must not create one per
+month and readers go through `donation.recurring_plan.dedication`. Donor fields are the opposite
+case — deliberately denormalised onto both models so a card renders from its own row.
+`recipient_name` is rejected outright on an `honor` dedication — the form does not render the
+field for it (D-06) — and a blank submitted value normalises to `nil` instead of failing.
 
 Recurring structure per D-03 is **schema only**: `RecurringPlan` validates `months` in 2..36 and
 exposes `total_amount_minor`; `Donation#recurring?` is "has a plan", `installment_number` is
@@ -137,10 +140,13 @@ no-op, while an image *replaced on disk* purges the stale blob and its attachmen
 bytes actually reach the app. Matching on filename alone silently served the old image for ever —
 that is worth remembering if Phase 8 ever swaps an asset on the deployed box.
 
-Two things Phase 5 should know before styling the body. The images inside the rich text are
-`<img>` tags **hotlinked to jgive.com** rather than Active Storage attachments, so the body
-depends on JGive continuing to serve them; download them into Active Storage if that matters for
-the demo. And Action Text sanitises on render: `div`, `span`, `figure`, `img`, `blockquote`, `ul`
+**One open violation of D-10.** The three images inside the rich bodies are `<img>` tags
+**hotlinked to jgive.com**, and D-10 now requires every body image to be a local Active Storage
+attachment with no external hosts. The fix is to download those three files into
+`db/seeds/images/`, attach them, and rewrite the tags in the seed file; nothing else in the app
+has to change. Until that is done the campaign page depends on JGive continuing to serve them.
+
+One more thing Phase 5 should know before styling the body. Action Text sanitises on render: `div`, `span`, `figure`, `img`, `blockquote`, `ul`
 and the headings survive along with `class`, but `style`, `id`, `data-*`, `target` and `rel` are
 stripped — so any layout that depends on the inline styles in the seeded markup has to come from
 the stylesheet instead. The body also still carries JGive's own "About the Project" heading and

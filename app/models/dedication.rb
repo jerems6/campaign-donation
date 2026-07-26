@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 # "In honour of" / "in memory of" (D-02, D-06). Polymorphic: it hangs off a
-# one-time Donation or off a RecurringPlan, which copies it onto each
-# installment.
+# one-time Donation or off a RecurringPlan, one per owner. A recurring
+# dedication stays on the plan and is never copied onto the installments — read
+# it through `donation.recurring_plan.dedication` (D-02).
 #
 # `recipient_name` is meaningful only for a memory dedication — the form does
 # not even render the field for `honor` (D-06) — so an honour dedication that
