@@ -45,6 +45,11 @@ Rails.application.configure do
   # Set host to be used by links generated in mailer templates.
   config.action_mailer.default_url_options = { host: "example.com" }
 
+  # D-08: on here so the failure path is reachable. The spec that proves the
+  # param is ignored when the flag is off turns it back off for its own example
+  # (see `with_x_config` in spec/support/config_helpers.rb).
+  config.x.allow_payment_outcome_override = true
+
   # Print deprecation notices to the stderr.
   config.active_support.deprecation = :stderr
 

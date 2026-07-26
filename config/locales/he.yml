@@ -18,6 +18,21 @@ he:
       CAD: "C$"
       GBP: "£"
 
+  # D-09's dedication notification. Phase 7 owns the full Hebrew set and should
+  # review this wording along with everything else it translates.
+  dedication_mailer:
+    notification:
+      subject:
+        honor: "%{donor} תרם/ה לכבוד %{dedicatee}"
+        memory: "%{donor} תרם/ה לזכר %{dedicatee}"
+      greeting: "שלום %{recipient},"
+      greeting_generic: "שלום,"
+      lede:
+        honor: "%{donor} תרם/ה זה עתה ל%{campaign} לכבוד %{dedicatee}."
+        memory: "%{donor} תרם/ה זה עתה ל%{campaign} לזכר %{dedicatee}."
+      message_heading: "הודעה מאת %{donor}:"
+      closing: "תודה שאתם חלק מהקמפיין הזה."
+
   errors:
     messages:
       no_exchange_rate: "אין שער חליפין זמין"

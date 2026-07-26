@@ -54,5 +54,17 @@ module CampaignDonation
     # so a deploy can point at a mirror, and so specs can stub a fixed host.
     config.x.exchange_rate_api_url =
       ENV.fetch("EXCHANGE_RATE_API_URL") { "https://api.frankfurter.dev" }
+
+    # D-08: whether the `payment_outcome` query param may force a charge to
+    # fail. **Off by default** — the safe answer for anything that is not
+    # deliberately a demo. `config/environments/development.rb` and `test.rb`
+    # turn it on; the demo deploy sets the env var (D-08, D-12).
+    config.x.allow_payment_outcome_override =
+      ENV.fetch("ALLOW_PAYMENT_OUTCOME_OVERRIDE", "false") == "true"
+
+    # D-09: dedication mail is built, addressed and enqueued, but never handed
+    # to a delivery method. Nothing in scope sends real email to a real person.
+    config.x.deliver_dedication_emails =
+      ENV.fetch("DELIVER_DEDICATION_EMAILS", "false") == "true"
   end
 end
