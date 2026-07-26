@@ -1,0 +1,32 @@
+# MySQL 8 (DECISIONS.md D-01).
+#
+# Local development and test run against the MySQL container in compose.yaml.
+# It publishes on host port 3307 rather than 3306 so it cannot collide with a
+# MySQL already installed on the developer's machine; override DB_PORT (and the
+# rest) if you point the app somewhere else. CI sets DB_PORT=3306.
+#
+default: &default
+  adapter: mysql2
+  encoding: utf8mb4
+  max_connections: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  host: <%= ENV.fetch("DB_HOST") { "127.0.0.1" } %>
+  port: <%= ENV.fetch("DB_PORT") { 3307 } %>
+  username: <%= ENV.fetch("DB_USERNAME") { "root" } %>
+  password: <%= ENV.fetch("DB_PASSWORD") { "campaign_donation" } %>
+
+development:
+  <<: *default
+  database: <%= ENV.fetch("DB_NAME") { "campaign_donation_development" } %>
+
+# Warning: The database defined as "test" will be erased and
+# re-generated from your development database when you run "rake".
+# Do not set this db to the same as development or production.
+test:
+  <<: *default
+  database: <%= ENV.fetch("DB_NAME") { "campaign_donation_test" } %>
+
+# Production is supplied entirely by the environment; Phase 8 wires this to the
+# Kamal MySQL accessory.
+production:
+  <<: *default
+  database: <%= ENV.fetch("DB_NAME") { "campaign_donation_production" } %>

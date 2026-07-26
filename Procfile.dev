@@ -1,0 +1,6 @@
+# `web` is listed first so foreman gives it the base PORT (3000); foreman
+# assigns each later process type PORT+100. Vite ignores that and uses the port
+# in config/vite.json (3036).
+web: bin/rails s
+vite: bin/vite dev
+worker: bundle exec sidekiq -C config/sidekiq.yml
