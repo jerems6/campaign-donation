@@ -58,6 +58,20 @@ Redis already installed on your machine:
 To point the app at your own MySQL/Redis instead of the containers, set `DB_HOST`, `DB_PORT`,
 `DB_USERNAME`, `DB_PASSWORD` and `REDIS_URL` in the environment.
 
+### Exchange rates
+
+`EXCHANGE_RATE_API_URL` sets the provider (`config.x.exchange_rate_api_url`), defaulting to
+`https://api.frankfurter.dev`. `FetchExchangeRatesJob` refreshes the `exchange_rates` table
+from it hourly via sidekiq-cron (`config/schedule.yml`), and the cron entry is registered by
+the **Sidekiq server process only** — `bin/dev` starts one. The app needs no network to run:
+`db/seeds.rb` writes fallback rates, and a failed refresh leaves the existing rows alone.
+
+To refresh by hand:
+
+```bash
+bin/rails runner 'FetchExchangeRatesJob.perform_now'
+```
+
 ## Running the app
 
 ```bash
@@ -89,6 +103,11 @@ bundle exec rspec
 
 MySQL and Redis must be running (`docker compose up -d`). System specs need Chrome; Vite builds
 the test bundle automatically on the first asset request, so no separate build step is required.
+
+**The suite makes no outbound network calls.** WebMock is enabled globally in
+`spec/support/webmock.rb` (localhost stays open only for chromedriver), and the exchange-rate
+provider is stubbed against a recorded response in `spec/fixtures/exchange_rates/`. CI has no
+egress, and `spec/no_network_spec.rb` fails if that guard is ever loosened.
 
 Front-end checks:
 

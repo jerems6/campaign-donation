@@ -29,3 +29,20 @@
 
 en:
   hello: "Hello world"
+
+  # Money formatting (D-04, D-05). Money#format applies `format`; en follows
+  # CLDR's en pattern — symbol first, no space.
+  money:
+    format: "%{unit}%{amount}"
+    delimiter: ","
+    separator: "."
+    units:
+      ILS: "₪"
+      USD: "$"
+      CAD: "C$"
+      GBP: "£"
+
+  errors:
+    messages:
+      # Donation#snapshot_exchange_rate, when the currency has no rate on file.
+      no_exchange_rate: "has no exchange rate on file"

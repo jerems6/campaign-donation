@@ -61,8 +61,23 @@ RSpec.describe Donation do
     end
 
     it 'requires a positive fx rate snapshot (D-04)' do
-      expect(build(:donation, fx_rate_to_ils: nil)).to be_invalid
       expect(build(:donation, fx_rate_to_ils: 0)).to be_invalid
+      expect(build(:donation, fx_rate_to_ils: -1)).to be_invalid
+    end
+
+    it 'fills a missing fx rate in rather than rejecting the donation (D-04)' do
+      # Phase 2 snapshots the rate at creation, so a nil is a value the model
+      # supplies, not one it refuses. The presence check still bites on update,
+      # and a currency with no rate on file is still rejected — see
+      # spec/models/donation_snapshot_spec.rb.
+      donation = build(:donation, currency: :ils, fx_rate_to_ils: nil, amount_ils_minor: nil)
+
+      expect(donation).to be_valid
+      expect(donation.fx_rate_to_ils).to eq(BigDecimal(1))
+
+      persisted = create(:donation)
+      persisted.fx_rate_to_ils = nil
+      expect(persisted).to be_invalid
     end
 
     it 'requires the donor details captured on step 2 (D-06)' do

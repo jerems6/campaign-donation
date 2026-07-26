@@ -16,6 +16,8 @@ gem "inertia_rails"
 # Background jobs and cache both run on Redis (D-01).
 gem "sidekiq"
 gem "redis", ">= 4.0.1"
+# Schedules FetchExchangeRatesJob from config/schedule.yml (D-04).
+gem "sidekiq-cron"
 
 # Windows does not include zoneinfo files, so bundle the tzinfo-data gem
 gem "tzinfo-data", platforms: %i[ windows jruby ]
@@ -41,6 +43,9 @@ group :test do
   gem "shoulda-matchers"
   gem "capybara"
   gem "selenium-webdriver"
+  # Real HTTP is switched off for the whole suite; the exchange-rate provider is
+  # stubbed against a recorded fixture. CI has no egress.
+  gem "webmock"
 end
 
 group :development do

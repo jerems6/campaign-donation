@@ -11,7 +11,7 @@ Rules that apply to every phase:
 - Every phase ends with a commit on its own branch and a one-paragraph note appended to
   `docs/PROGRESS.md` saying what exists now and what the next phase can rely on.
 
-Progress: `[x] 0` `[x] 1` `[ ] 2` `[ ] 3` `[ ] 4` `[ ] 5` `[ ] 6` `[ ] 7` `[ ] 8`
+Progress: `[x] 0` `[x] 1` `[x] 2` `[ ] 3` `[ ] 4` `[ ] 5` `[ ] 6` `[ ] 7` `[ ] 8`
 
 ---
 
