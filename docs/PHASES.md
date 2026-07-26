@@ -65,13 +65,18 @@ spec proving a later rate change does not alter a historical donation.
 
 `pending → paid | failed` transitions. `ProcessDonationJob` with `retry: false`, enqueued on
 creation. The `payment_outcome` override gated behind the config flag (D-08). Recurring
-installment generation per D-03, with the worker processing only what is due.
+installment generation per D-03, with the worker processing only what is due. Also here, because
+the trigger is the transition: D-09's `DedicationMailer` and `SendDedicationEmailJob`, enqueued
+when a donation reaches `paid` and its owner has a dedication — once per paid installment for a
+recurring plan, read through the plan (D-02).
 
 **Done when:** creating a donation enqueues the job; running it flips status; a 36-month plan
 produces 36 pending rows and exactly one paid after processing today.
 **Tests:** job specs with `Sidekiq::Testing`, transition specs, a spec proving the override is
 ignored when the flag is off, and a spec proving non-paid donations are excluded from
-`publicly_visible`.
+`publicly_visible`. For D-09: the dedication job is enqueued on `pending → paid`, **not** on
+creation and **not** on a failed charge, and a plan whose installments are paid over time
+enqueues one per paid installment.
 **Do not:** build UI.
 
 ---

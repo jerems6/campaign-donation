@@ -104,7 +104,8 @@ either a `Donation` (one-time) or a `RecurringPlan` (recurring) — enforced by 
 `[dedicatable_type, dedicatable_id]`. A recurring donation's dedication lives on the **plan**:
 its installments do **not** each get a copy, and anything that needs the dedication for an
 installment reads it through `donation.recurring_plan.dedication`. One commitment is one
-dedication, so the D-09 dedication email is sent once per plan, not once per month.
+dedication **record** — but it is read once per paid installment, because that is when the D-09
+notification fires.
 
 **Donor fields are denormalised onto both `Donation` and `RecurringPlan`** — email, first and
 last name, phone, the receipt block, plus `privacy` and `comment`. This duplication is
@@ -224,6 +225,14 @@ browser payload. Comment and timestamp render in all three modes.
 No delivery. Build `DedicationMailer` with the templates and a `SendDedicationEmailJob` that
 is enqueued but **no-ops behind a feature flag** (`config.x.deliver_dedication_emails = false`).
 Specs assert the job is enqueued, not that mail was sent.
+
+**When it fires — CONFIRMED 2026-07-26.** The notification is enqueued when a **paid donation
+for the dedication's owner is recorded**: on `pending → paid` for a one-time donation, and on
+**each installment reaching `paid`** for a recurring plan. Never on creation, and never on a
+failed charge. A 36-month plan with a dedication therefore enqueues one notification per paid
+month, reading the single dedication record through `donation.recurring_plan.dedication` (D-02)
+each time. The trigger is the status transition itself, so nothing needs to be recorded on the
+dedication to make this work — a donation that never reaches `paid` never notifies.
 
 ---
 

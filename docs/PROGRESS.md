@@ -171,7 +171,8 @@ campaign) and `:with_dedication`; `:recurring_plan` with `:shortest` (2) / `:lon
 
 **Deliberately not built (later phases own these):** the `Money` value object,
 `ExchangeRateService` and any conversion or formatting (Phase 2); installment generation,
-`ProcessDonationJob`, status transitions and the payment-outcome flag (Phase 3); controllers,
+`ProcessDonationJob`, status transitions, the payment-outcome flag and the D-09 dedication
+notification (Phase 3); controllers,
 routes and serializers (Phase 4); everything front-end (Phases 5–7). `NoopJob` and its spec are
 still here — Phase 1 added no real job to supersede them, so Phase 3 should delete them along
 with `PagesController`, the `root` route and `Placeholder.vue` when it lands the first real
