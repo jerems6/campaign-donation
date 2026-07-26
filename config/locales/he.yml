@@ -1,0 +1,23 @@
+# Hebrew locale. Phase 7 owns the full translation set and RTL layout; Phase 2
+# adds only what Money#format needs.
+he:
+  hello: "שלום עולם"
+
+  # CLDR's he-IL currency pattern puts the symbol *after* the amount with a
+  # space — 180 ₪, not ₪180. The digits themselves are the same Western digits
+  # Hebrew uses for money; what changes between locales is symbol placement.
+  # No directional marks here: Phase 7 owns dir="rtl" and the bidi isolation
+  # that belongs at the layout level, not baked into every formatted amount.
+  money:
+    format: "%{amount} %{unit}"
+    delimiter: ","
+    separator: "."
+    units:
+      ILS: "₪"
+      USD: "$"
+      CAD: "C$"
+      GBP: "£"
+
+  errors:
+    messages:
+      no_exchange_rate: "אין שער חליפין זמין"

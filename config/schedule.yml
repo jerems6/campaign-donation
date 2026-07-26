@@ -1,0 +1,11 @@
+# sidekiq-cron schedule. Loaded by config/initializers/sidekiq.rb on the server
+# side only — the web process must not register cron entries.
+#
+# Frankfurter republishes when the ECB does, around 16:00 CET on working days.
+# Hourly is well inside that and cheap: the job is a single GET, and a run that
+# finds nothing new simply rewrites the same rates with a fresher `fetched_at`.
+fetch_exchange_rates:
+  cron: "17 * * * *"
+  class: FetchExchangeRatesJob
+  queue: default
+  description: "Refresh exchange_rates from the configured provider (D-04)"

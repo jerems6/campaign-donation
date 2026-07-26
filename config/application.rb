@@ -44,5 +44,15 @@ module CampaignDonation
 
     # Redis is also the cache store — no bespoke caching layer (D-01).
     config.cache_store = :redis_cache_store, { url: ENV.fetch("REDIS_URL") { "redis://127.0.0.1:6380/0" } }
+
+    # EN and HE only (D-05). `he` is added here so Money#format and, later,
+    # the locale URL segment can resolve it.
+    config.i18n.available_locales = %i[en he]
+    config.i18n.default_locale = :en
+
+    # The exchange-rate provider (D-04). Frankfurter by default; held as config
+    # so a deploy can point at a mirror, and so specs can stub a fixed host.
+    config.x.exchange_rate_api_url =
+      ENV.fetch("EXCHANGE_RATE_API_URL") { "https://api.frankfurter.dev" }
   end
 end
